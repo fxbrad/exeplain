@@ -18,7 +18,7 @@
   <a href="#questions">Questions</a>
 </p>
 
-**Exeplain** is an antivirus companion for Windows 11 that lives inside File Explorer. Point at a file and a small popup tells you whether it looks safe. Ask why, and it explains what the file does in plain words.
+**Know what a file does before you open it.** Exeplain lives inside File Explorer on Windows 11. Point at a file and a small popup tells you whether it looks safe. Ask why, and it explains what the file does in plain words.
 
 > [!IMPORTANT]
 > Exeplain is at the design stage. There is nothing to install yet, and this page describes what is being built.
