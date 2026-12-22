@@ -145,4 +145,4 @@ Not for now. It is built around File Explorer on Windows 11.
 
 ## Licence
 
-The licence will be added before the first release.
+Exeplain is open source under the [GNU Affero General Public License v3.0](LICENSE). You can use, study, change and share it. If you release a changed version, or run one as an online service, you have to share your changes under the same licence.
