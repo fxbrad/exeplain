@@ -1,0 +1,148 @@
+<p align="center">
+  <img src="assets/banner.svg" alt="Exeplain. Know what a file does before you open it." width="100%">
+</p>
+
+<p align="center">
+  <img src="assets/badge-status.svg" alt="Status: early design">
+  <img src="assets/badge-platform.svg" alt="Made for Windows 11">
+  <img src="assets/badge-language.svg" alt="Built in Rust">
+</p>
+
+<p align="center">
+  <a href="#how-it-looks">How it looks</a> ·
+  <a href="#the-four-answers">The four answers</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#your-files-stay-yours">Privacy</a> ·
+  <a href="#free-and-paid">Free and paid</a> ·
+  <a href="#roadmap">Roadmap</a> ·
+  <a href="#questions">Questions</a>
+</p>
+
+**Exeplain** is an antivirus companion for Windows 11 that lives inside File Explorer. Point at a file and a small popup tells you whether it looks safe. Ask why, and it explains what the file does in plain words.
+
+> [!IMPORTANT]
+> Exeplain is at the design stage. There is nothing to install yet, and this page describes what is being built.
+
+## How it looks
+
+<p align="center">
+  <img src="assets/hover.svg" alt="Design preview: pointing at files in File Explorer shows a small popup saying whether each one looks safe" width="100%">
+</p>
+
+<p align="center"><sub>Design preview with made-up files and answers.</sub></p>
+
+No dashboard to manage, no alerts sliding in from the corner, and no adverts. The answer sits next to the file you are already looking at.
+
+## The four answers
+
+| | Exeplain says | What it means |
+| :---: | :--- | :--- |
+| <img src="assets/safe.svg" width="22" alt=""> | **We think it’s safe** | The file was recognised or read, and nothing harmful was found. |
+| <img src="assets/unsafe.svg" width="22" alt=""> | **Not safe. Don’t open it** | The file is known to be harmful, or does something harmful. |
+| <img src="assets/unsure.svg" width="22" alt=""> | **Not sure about this one** | Part of the file could not be read, so Exeplain won’t guess. |
+| <img src="assets/unchecked.svg" width="22" alt=""> | **Not checked yet** | Nobody has looked at it. Press **Check it** to start. |
+
+Every checked file has a **Why?** behind its answer. For example:
+
+> It says it adds game skins, but it copies the passwords saved in your browser and sends them to a stranger.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[New file] --> B{Seen before?}
+    B -- Yes --> F[Answer beside the file]
+    B -- No --> C[Unpack it]
+    C --> D[Read the code inside]
+    D --> E[Check each claim<br>against the file]
+    E --> F
+```
+
+1. **Recognise it.** A file that is already known gets its answer straight away.
+2. **Unpack it.** Installers and archives are opened to see what they contain.
+3. **Read it.** AI and reverse engineering tools work through the parts that matter: files, passwords, network and start-up. The file is never run.
+4. **Check it.** A second step confirms that each claim matches something in the file.
+5. **Answer.** One plain sentence first, with the detail behind **Why?**
+
+<details>
+<summary><b>What it is being built with</b></summary>
+
+<br>
+
+Exeplain is written in [Rust](https://www.rust-lang.org), which gives native speed and memory safety without a runtime to load. Both matter for code that runs inside File Explorer and opens files nobody trusts.
+
+| Part | Job |
+| :--- | :--- |
+| **Explorer extension** | Adds “What does this do?” to the right-click menu and looks up saved answers. Kept tiny so File Explorer stays fast. |
+| **Background app** | Watches for new downloads, shows the popup and remembers results. |
+| **Engine** | Recognises, unpacks and reads files. |
+
+</details>
+
+## Your files stay yours
+
+- **Quick checks send a fingerprint, not the file.** A fingerprint is a short code worked out from the file’s contents.
+- **Uploads need your yes.** A file leaves your PC only when you ask for a deep read.
+- **Pointing at a file never uploads it.**
+- **Nothing is deleted behind your back.** Exeplain warns, and you decide.
+
+## Free and paid
+
+Everything that runs on your PC will be free and open source. A subscription will cover the servers that do deep reads for you.
+
+| | Free | Paid |
+| :--- | :---: | :---: |
+| Popup and right-click menu | ✅ | ✅ |
+| Quick checks for known files | ✅ | ✅ |
+| Reports already made for the same file | ✅ | ✅ |
+| Deep reads of new files | With your own AI account | Done for you |
+
+## Roadmap
+
+- [x] Design the popup
+- [ ] Test how well files can be read and explained
+- [ ] Prototype the popup in File Explorer
+- [ ] First release for Windows 11
+- [ ] Automatic checks beyond the Downloads folder
+
+## Questions
+
+<details>
+<summary><b>Does it replace Microsoft Defender?</b></summary>
+
+<br>
+
+No. Exeplain is designed to run beside it. Defender blocks known threats, and Exeplain helps you decide about the file in front of you.
+
+</details>
+
+<details>
+<summary><b>Can it be wrong?</b></summary>
+
+<br>
+
+Yes, as any antivirus can. When Exeplain can’t read a whole file it will say so instead of calling it safe.
+
+</details>
+
+<details>
+<summary><b>Which files will it check?</b></summary>
+
+<br>
+
+Windows programs, installers and scripts to begin with. Office files and PDFs are not part of the first version.
+
+</details>
+
+<details>
+<summary><b>Will it work on Mac or Linux?</b></summary>
+
+<br>
+
+Not for now. It is built around File Explorer on Windows 11.
+
+</details>
+
+## Licence
+
+The licence will be added before the first release.
