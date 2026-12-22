@@ -1,0 +1,12 @@
+[package]
+name = "exeplain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+exeplain-common.workspace = true
+exeplain-engine.workspace = true
+serde_json.workspace = true
