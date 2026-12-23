@@ -31,17 +31,6 @@ jobs:
       - run: cargo test -p exeplain --test hover --locked -- --ignored --nocapture
         env:
           EXEPLAIN_PICTURES: ${{ github.workspace }}\pictures
-      - name: Show pictures
-        if: always()
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          foreach ($file in Get-ChildItem pictures -Filter danger.bmp) {
-            $whole = [Drawing.Bitmap]::new($file.FullName)
-            $part = $whole.Clone([Drawing.Rectangle]::new(($whole.Width - 520) / 2, ($whole.Height - 320) / 2, 520, 320), 'Format24bppRgb')
-            $memory = [IO.MemoryStream]::new()
-            $part.Save($memory, [Drawing.Imaging.ImageFormat]::Png)
-            Write-Output "picture $($file.BaseName) $([Convert]::ToBase64String($memory.ToArray()))"
-          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
