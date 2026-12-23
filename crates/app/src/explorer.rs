@@ -20,9 +20,8 @@ use windows::{
                 IUIAutomationTreeWalker, UIA_ListItemControlTypeId,
             },
             Shell::{
-                IFolderView2, IShellBrowser, IShellItem, IShellWindows, IWebBrowserApp,
-                SID_STopLevelBrowser, SIGDN, SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, SVGIO_ALLVIEW,
-                ShellWindows,
+                IFolderView2, IShellBrowser, IShellItem, IShellWindows, IWebBrowserApp, SIGDN,
+                SIGDN_FILESYSPATH, SIGDN_NORMALDISPLAY, SVGIO_ALLVIEW, ShellWindows,
             },
             WindowsAndMessaging::{
                 FindWindowExW, GA_ROOT, GetAncestor, GetClassNameW, WindowFromPoint,
@@ -155,7 +154,7 @@ impl Finder {
             }
             let browser: IShellBrowser = unsafe {
                 app.cast::<IServiceProvider>()?
-                    .QueryService(&SID_STopLevelBrowser)?
+                    .QueryService(&IShellBrowser::IID)?
             };
             if tab.is_some() && unsafe { browser.GetWindow() }.ok() != tab {
                 continue;
