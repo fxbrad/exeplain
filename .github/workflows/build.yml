@@ -24,9 +24,21 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - run: Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme 0
       - run: cargo test -p exeplain --test hover --locked -- --ignored --nocapture
         env:
           EXEPLAIN_PICTURES: ${{ github.workspace }}\pictures
+      - name: Show pictures
+        if: always()
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          foreach ($file in Get-ChildItem pictures -Filter *.bmp) {
+            $whole = [Drawing.Bitmap]::new($file.FullName)
+            $part = $whole.Clone([Drawing.Rectangle]::new(200, 190, 740, 400), 'Format24bppRgb')
+            $memory = [IO.MemoryStream]::new()
+            $part.Save($memory, [Drawing.Imaging.ImageFormat]::Png)
+            Write-Output "picture $($file.BaseName) $([Convert]::ToBase64String($memory.ToArray()))"
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
