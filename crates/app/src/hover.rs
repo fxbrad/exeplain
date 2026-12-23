@@ -2,6 +2,7 @@ use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
     ffi::OsString,
+    mem,
     os::windows::ffi::{OsStrExt, OsStringExt},
     path::PathBuf,
     sync::{
@@ -112,6 +113,7 @@ struct App {
     answers: HashMap<String, Report>,
     problems: HashMap<PathBuf, String>,
     dismissed: Option<PathBuf>,
+    was_on_own: bool,
     pace: u32,
 }
 
@@ -288,6 +290,7 @@ impl App {
             answers: HashMap::new(),
             problems: HashMap::new(),
             dismissed: None,
+            was_on_own: false,
             pace: SLOW_MS,
         })
     }
@@ -313,12 +316,10 @@ impl App {
         let busy = over_popup || explorer.is_some() || self.shown.is_some();
         self.set_pace(if busy { FAST_MS } else { SLOW_MS });
         self.point_at_button(over_popup);
-        if pressed(VK_ESCAPE.0)
-            || (!(over_popup || self.is_pinned() && over_own_window(pointer))
-                && [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
-                    .iter()
-                    .any(|key| pressed(key.0)))
-        {
+        let own = over_own_window(pointer);
+        let was_on_own = mem::replace(&mut self.was_on_own, own);
+        let (escape, click) = presses();
+        if escape || click && !over_popup && !(self.is_pinned() && (own || was_on_own)) {
             if let Some(shown) = &self.shown {
                 self.dismissed = Some(shown.item.path.clone());
             }
@@ -442,6 +443,7 @@ impl App {
         if !checks::wanted(&path) {
             return;
         }
+        presses();
         self.asked = None;
         self.dismissed = None;
         let POINT { x, y } = self.pointer;
@@ -674,8 +676,10 @@ fn over_own_window(pointer: POINT) -> bool {
     }
 }
 
-fn pressed(key: u16) -> bool {
-    (unsafe { GetAsyncKeyState(key.into()) }) < 0
+fn presses() -> (bool, bool) {
+    let [escape, left, right, middle] = [VK_ESCAPE, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+        .map(|key| unsafe { GetAsyncKeyState(key.0.into()) } != 0);
+    (escape, left || right || middle)
 }
 
 pub fn screen_at(point: POINT) -> (Rect, f32) {
