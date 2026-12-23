@@ -319,7 +319,7 @@ impl App {
         let own = over_own_window(pointer);
         let was_on_own = mem::replace(&mut self.was_on_own, own);
         let (escape, click) = presses();
-        if escape || click && !over_popup && !(self.is_pinned() && (own || was_on_own)) {
+        if escape || click && !own && !was_on_own {
             if let Some(shown) = &self.shown {
                 self.dismissed = Some(shown.item.path.clone());
             }
