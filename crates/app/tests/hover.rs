@@ -487,6 +487,22 @@ fn installs_explains_and_uninstalls() {
     choose(dialog("Exeplain is ready"), 100);
     setup.wait().unwrap();
 
+    let newer = files.join("newer.exe");
+    let mut bytes = fs::read(download).unwrap();
+    bytes.extend([0; 16]);
+    fs::write(&newer, &bytes).unwrap();
+    let mut setup = Command::new(&newer).spawn().unwrap();
+    choose(dialog("Update Exeplain?"), 100);
+    choose(dialog("Exeplain is ready"), 100);
+    setup.wait().unwrap();
+    assert!(
+        fs::read(&program).unwrap() == bytes,
+        "the update wasn't put in place"
+    );
+    wait("the updated copy to start", || unsafe {
+        FindWindowW(w!("ExeplainPopup"), None).ok()
+    });
+
     glide(POINT { x: 300, y: 300 });
     what_does_this_do(&hello);
     wait("the answer for hello.cmd", || {
