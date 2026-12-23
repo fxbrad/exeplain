@@ -15,7 +15,7 @@ use std::{
 use exeplain_common::{Answer, Evidence, Fact, FactKind, Report, Source, Verdict};
 use sha2::{Digest, Sha256};
 
-pub use kind::{Kind, kind_of};
+pub use kind::{Kind, extensions, kind_of};
 use rules::Matches;
 use signature::Signature;
 

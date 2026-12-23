@@ -1,6 +1,9 @@
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet},
+    ffi::OsString,
+    mem,
+    os::windows::ffi::{OsStrExt, OsStringExt},
     path::PathBuf,
     sync::{
         Arc,
@@ -25,7 +28,11 @@ use windows::{
                 MonitorFromPoint, ValidateRect,
             },
         },
-        System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
+        System::{
+            DataExchange::COPYDATASTRUCT,
+            LibraryLoader::GetModuleHandleW,
+            Threading::{CreateMutexW, GetCurrentProcessId},
+        },
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::{
@@ -33,13 +40,14 @@ use windows::{
             },
             WindowsAndMessaging::{
                 CS_DROPSHADOW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-                GetCursorPos, GetForegroundWindow, GetMessageW, HWND_TOPMOST, IDC_ARROW, IDC_HAND,
-                LoadCursorW, MA_NOACTIVATE, MSG, PostQuitMessage, RegisterClassExW,
-                RegisterWindowMessageW, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SetCursor,
-                SetTimer, SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage, WM_APP,
-                WM_CONTEXTMENU, WM_DESTROY, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_PAINT, WM_RBUTTONUP,
-                WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-                WS_EX_TOPMOST, WS_POPUP,
+                FindWindowW, GetCursorPos, GetForegroundWindow, GetMessageW,
+                GetWindowThreadProcessId, HWND_TOPMOST, IDC_ARROW, IDC_HAND, LoadCursorW,
+                MA_NOACTIVATE, MSG, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+                SMTO_ABORTIFHUNG, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW, SendMessageTimeoutW,
+                SetCursor, SetTimer, SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage,
+                WM_APP, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_LBUTTONUP, WM_MOUSEACTIVATE,
+                WM_PAINT, WM_RBUTTONUP, WM_SETCURSOR, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WindowFromPoint,
             },
         },
     },
@@ -59,6 +67,8 @@ use crate::{
 
 const TRAY: u32 = WM_APP + 1;
 const TICK: usize = 1;
+const EXPLAIN: usize = 1;
+const LONGEST_PATH: usize = 32_768;
 const FAST_MS: u32 = 40;
 const SLOW_MS: u32 = 250;
 const REST: Duration = Duration::from_millis(180);
@@ -69,6 +79,7 @@ const GIVE_UP: Duration = Duration::from_secs(3);
 
 struct Shown {
     item: Item,
+    pinned: bool,
     outcome: Option<Outcome>,
     more: bool,
     step: Step,
@@ -102,14 +113,45 @@ struct App {
     answers: HashMap<String, Report>,
     problems: HashMap<PathBuf, String>,
     dismissed: Option<PathBuf>,
+    was_on_own: bool,
     pace: u32,
 }
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    static ASKED: RefCell<Option<PathBuf>> = const { RefCell::new(None) };
 }
 
-pub fn run() -> Result<()> {
+pub fn running() -> Option<HWND> {
+    unsafe { FindWindowW(w!("ExeplainPopup"), None) }.ok()
+}
+
+pub fn explain(path: PathBuf) -> Result<()> {
+    let Some(window) = running() else {
+        return run(Some(path));
+    };
+    let path: Vec<u16> = path.as_os_str().encode_wide().collect();
+    let note = COPYDATASTRUCT {
+        dwData: EXPLAIN,
+        cbData: size_of_val(path.as_slice()) as u32,
+        lpData: path.as_ptr().cast_mut().cast(),
+    };
+    unsafe {
+        SendMessageTimeoutW(
+            window,
+            WM_COPYDATA,
+            WPARAM(0),
+            LPARAM(&raw const note as isize),
+            SMTO_ABORTIFHUNG,
+            5000,
+            None,
+        );
+    }
+    Ok(())
+}
+
+pub fn run(asked: Option<PathBuf>) -> Result<()> {
+    ASKED.set(asked);
     unsafe {
         let _only = CreateMutexW(None, false, w!("Local\\Exeplain"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
@@ -171,6 +213,18 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
         }
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONUP => with_app(App::click),
+        WM_COPYDATA => {
+            let note = unsafe { &*(l.0 as *const COPYDATASTRUCT) };
+            let length = note.cbData as usize / size_of::<u16>();
+            if note.dwData != EXPLAIN || note.lpData.is_null() || length > LONGEST_PATH {
+                return LRESULT(0);
+            }
+            let path: Vec<u16> = (0..length)
+                .map(|index| unsafe { note.lpData.cast::<u16>().add(index).read_unaligned() })
+                .collect();
+            ASKED.set(Some(OsString::from_wide(&path).into()));
+            return LRESULT(1);
+        }
         WM_SETCURSOR => {
             let shape = if with_app(|app| app.pointed.is_some()) {
                 IDC_HAND
@@ -236,6 +290,7 @@ impl App {
             answers: HashMap::new(),
             problems: HashMap::new(),
             dismissed: None,
+            was_on_own: false,
             pace: SLOW_MS,
         })
     }
@@ -249,6 +304,9 @@ impl App {
             self.pointer = pointer;
             self.still_since = Instant::now();
         }
+        if let Some(path) = ASKED.take() {
+            self.explain(path);
+        }
         self.collect();
         let over_popup = self
             .area()
@@ -258,19 +316,17 @@ impl App {
         let busy = over_popup || explorer.is_some() || self.shown.is_some();
         self.set_pace(if busy { FAST_MS } else { SLOW_MS });
         self.point_at_button(over_popup);
-        if pressed(VK_ESCAPE.0)
-            || (!over_popup
-                && [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
-                    .iter()
-                    .any(|key| pressed(key.0)))
-        {
+        let own = over_own_window(pointer);
+        let was_on_own = mem::replace(&mut self.was_on_own, own);
+        let (escape, click) = presses();
+        if escape || click && !own && !was_on_own {
             if let Some(shown) = &self.shown {
                 self.dismissed = Some(shown.item.path.clone());
             }
             self.still_since = Instant::now();
             return self.hide();
         }
-        if over_popup {
+        if over_popup || self.is_pinned() {
             self.stay();
         } else if explorer.is_some() {
             self.look();
@@ -306,8 +362,12 @@ impl App {
         while let Ok((path, outcome)) = self.checked.try_recv() {
             let outcome = self.improve(outcome);
             if let Some(shown) = self.shown.as_mut().filter(|shown| shown.item.path == path) {
+                let start = shown.pinned && outcome.undecided().is_some();
                 shown.outcome = Some(outcome);
                 shown.layout = None;
+                if start {
+                    self.start_reading();
+                }
             }
         }
         while let Ok(done) = self.finished.try_recv() {
@@ -376,12 +436,34 @@ impl App {
         if self.shown.as_ref().is_some_and(|shown| shown.item == item) {
             return self.stay();
         }
+        self.show(item, start_x, false);
+    }
+
+    fn explain(&mut self, path: PathBuf) {
+        if !checks::wanted(&path) {
+            return;
+        }
+        presses();
+        self.asked = None;
+        self.dismissed = None;
+        let POINT { x, y } = self.pointer;
+        let area = Rect {
+            left: x - 12,
+            top: y - 12,
+            right: x + 12,
+            bottom: y + 12,
+        };
+        self.show(Item { path, area }, x, true);
+    }
+
+    fn show(&mut self, item: Item, start_x: i32, pinned: bool) {
         self.hide();
         let _ = self.check.send(item.path.clone());
         self.shown = Some(Shown {
             item,
+            pinned,
             outcome: None,
-            more: false,
+            more: pinned,
             step: Step::Waiting,
             start_x,
             area: None,
@@ -527,19 +609,29 @@ impl App {
         match action {
             Action::Why => shown.more = !shown.more,
             Action::Stop => self.desk.stop(),
-            Action::Check => {
-                let quick = shown.outcome.as_ref().and_then(Outcome::undecided).cloned();
-                let path = shown.item.path.clone();
-                if let Some(quick) = quick
-                    && self.waiting.insert(path.clone())
-                {
-                    shown.step = Step::Reading;
-                    let _ = self.read.send((path, quick));
-                }
-            }
+            Action::Check => self.start_reading(),
         }
-        shown.layout = None;
+        if let Some(shown) = &mut self.shown {
+            shown.layout = None;
+        }
         self.reveal();
+    }
+
+    fn start_reading(&mut self) {
+        let Some(shown) = &mut self.shown else { return };
+        let quick = shown.outcome.as_ref().and_then(Outcome::undecided).cloned();
+        let path = shown.item.path.clone();
+        if let Some(quick) = quick
+            && self.waiting.insert(path.clone())
+        {
+            shown.step = Step::Reading;
+            shown.layout = None;
+            let _ = self.read.send((path, quick));
+        }
+    }
+
+    fn is_pinned(&self) -> bool {
+        self.shown.as_ref().is_some_and(|shown| shown.pinned)
     }
 
     fn point_at_button(&mut self, over_popup: bool) {
@@ -576,8 +668,18 @@ impl App {
     }
 }
 
-fn pressed(key: u16) -> bool {
-    (unsafe { GetAsyncKeyState(key.into()) }) < 0
+fn over_own_window(pointer: POINT) -> bool {
+    unsafe {
+        let mut id = 0;
+        GetWindowThreadProcessId(WindowFromPoint(pointer), Some(&mut id));
+        id == GetCurrentProcessId()
+    }
+}
+
+fn presses() -> (bool, bool) {
+    let [escape, left, right, middle] = [VK_ESCAPE, VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
+        .map(|key| unsafe { GetAsyncKeyState(key.0.into()) } != 0);
+    (escape, left || right || middle)
 }
 
 pub fn screen_at(point: POINT) -> (Rect, f32) {

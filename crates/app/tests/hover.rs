@@ -30,15 +30,17 @@ use windows::{
                 INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
                 SendInput, VK_RETURN,
             },
+            Shell::ShellExecuteW,
             WindowsAndMessaging::{
                 FindWindowW, GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos,
-                GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowTextW,
-                IsWindowVisible, PostMessageW, SM_CXSCREEN, SM_CYSCREEN, SetCursorPos,
-                SetForegroundWindow, WM_CLOSE, WM_COMMAND, WM_KEYDOWN, WindowFromPoint,
+                GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowTextW, IsWindow,
+                IsWindowVisible, PostMessageW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOWNORMAL,
+                SetCursorPos, SetForegroundWindow, WM_CLOSE, WM_COMMAND, WM_KEYDOWN,
+                WindowFromPoint,
             },
         },
     },
-    core::w,
+    core::{HSTRING, w},
 };
 
 static MOUSE: Mutex<()> = Mutex::new(());
@@ -61,6 +63,12 @@ impl Drop for Stage {
                 Default::default(),
                 Default::default(),
             );
+        }
+        let start = Instant::now();
+        while unsafe { IsWindow(Some(self.explorer)) }.as_bool()
+            && start.elapsed() < Duration::from_secs(10)
+        {
+            thread::sleep(Duration::from_millis(50));
         }
         let _ = fs::remove_dir_all(&self.folder);
     }
@@ -201,6 +209,7 @@ impl Stage {
         fs::write(folder.join("hello.txt"), "Hello").unwrap();
         fs::write(folder.join("tidy.cmd"), "del /q *.tmp\r\n").unwrap();
         let app = Command::new(env!("CARGO_BIN_EXE_exeplain"))
+            .arg("--here")
             .spawn()
             .unwrap();
         Command::new("explorer.exe").arg(&folder).status().unwrap();
@@ -339,6 +348,7 @@ fn choose(window: HWND, button: usize) {
 fn warns_about_a_dangerous_download() {
     let _mouse = MOUSE.lock();
     let mut app = Command::new(env!("CARGO_BIN_EXE_exeplain"))
+        .arg("--here")
         .spawn()
         .unwrap();
     wait("Exeplain to start", || unsafe {
@@ -417,4 +427,135 @@ fn reads_a_file_with_the_ai() {
     click();
     thread::sleep(Duration::from_millis(500));
     picture("reading");
+}
+
+fn dialog(title: &str) -> HWND {
+    wait(title, || {
+        let window = warning()?;
+        let mut text = [0u16; 200];
+        let length = unsafe { GetWindowTextW(window, &mut text) } as usize;
+        (String::from_utf16_lossy(&text[..length]) == title).then_some(window)
+    })
+}
+
+fn what_does_this_do(file: &Path) {
+    let result = unsafe {
+        ShellExecuteW(
+            None,
+            w!("Exeplain"),
+            &HSTRING::from(file),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    assert!(result.0 as usize > 32, "the menu item is missing");
+}
+
+#[test]
+#[ignore = "installs and removes Exeplain"]
+fn installs_explains_and_uninstalls() {
+    let _mouse = MOUSE.lock();
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    let local = PathBuf::from(env::var_os("LOCALAPPDATA").unwrap());
+    let data = local.join("Exeplain");
+    let program = local.join(r"Programs\Exeplain\exeplain.exe");
+    let shortcut = PathBuf::from(env::var_os("APPDATA").unwrap())
+        .join(r"Microsoft\Windows\Start Menu\Programs\Exeplain.lnk");
+    let _ = fs::remove_dir_all(&data);
+    fs::create_dir_all(&data).unwrap();
+    fs::write(data.join("kept.txt"), "").unwrap();
+    let files = env::temp_dir().join("exeplain-install");
+    fs::create_dir_all(&files).unwrap();
+    let (hello, tidy) = (files.join("hello.cmd"), files.join("tidy.cmd"));
+    fs::write(&hello, "@echo off\r\necho Hello\r\n").unwrap();
+    fs::write(&tidy, "del /q *.tmp\r\n").unwrap();
+
+    let download = env!("CARGO_BIN_EXE_exeplain");
+    let mut setup = Command::new(download).spawn().unwrap();
+    let question = dialog("Install Exeplain?");
+    thread::sleep(Duration::from_millis(500));
+    picture("install");
+    choose(question, 100);
+    let done = dialog("Exeplain is ready");
+    thread::sleep(Duration::from_millis(500));
+    picture("ready");
+    choose(done, 100);
+    setup.wait().unwrap();
+    assert!(program.exists() && shortcut.exists());
+    wait("the installed copy to start", || unsafe {
+        FindWindowW(w!("ExeplainPopup"), None).ok()
+    });
+
+    let mut setup = Command::new(download).spawn().unwrap();
+    choose(dialog("Exeplain is ready"), 100);
+    setup.wait().unwrap();
+
+    let newer = files.join("newer.exe");
+    let mut bytes = fs::read(download).unwrap();
+    bytes.extend([0; 16]);
+    fs::write(&newer, &bytes).unwrap();
+    let mut setup = Command::new(&newer).spawn().unwrap();
+    choose(dialog("Update Exeplain?"), 100);
+    choose(dialog("Exeplain is ready"), 100);
+    setup.wait().unwrap();
+    assert!(
+        fs::read(&program).unwrap() == bytes,
+        "the update wasn't put in place"
+    );
+    wait("the updated copy to start", || unsafe {
+        FindWindowW(w!("ExeplainPopup"), None).ok()
+    });
+
+    glide(POINT { x: 300, y: 300 });
+    what_does_this_do(&hello);
+    wait("the answer for hello.cmd", || {
+        popup().filter(|(_, text)| text == "hello.cmd: We think it’s safe")
+    });
+    thread::sleep(Duration::from_millis(1500));
+    picture("asked");
+    assert!(popup().is_some(), "the answer closed by itself");
+    click();
+    wait("the answer to close", || popup().is_none().then_some(()));
+
+    what_does_this_do(&tidy);
+    choose(dialog("Download Exeplain’s AI?"), 101);
+    wait("tidy.cmd to stay unchecked", || {
+        popup().filter(|(_, text)| text == "tidy.cmd: Not checked yet")
+    });
+
+    let mut remover = Command::new(&program).arg("--uninstall").spawn().unwrap();
+    let question = dialog("Remove Exeplain?");
+    thread::sleep(Duration::from_millis(500));
+    picture("remove");
+    choose(question, 100);
+    choose(dialog("Exeplain has been removed"), 100);
+    remover.wait().unwrap();
+    assert!(!program.exists() && !shortcut.exists() && !data.exists());
+    assert!(!program.parent().unwrap().exists());
+    assert!(unsafe { FindWindowW(w!("ExeplainPopup"), None) }.is_err());
+    for (key, name) in [
+        (
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Exeplain",
+            None,
+        ),
+        (
+            r"HKCU\Software\Classes\SystemFileAssociations\.cmd\shell\Exeplain",
+            None,
+        ),
+        (
+            r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+            Some("Exeplain"),
+        ),
+    ] {
+        let mut query = Command::new("reg");
+        query.args(["query", key]);
+        if let Some(name) = name {
+            query.args(["/v", name]);
+        }
+        assert!(!query.status().unwrap().success(), "{key} was left behind");
+    }
+    fs::remove_dir_all(&files).unwrap();
 }
