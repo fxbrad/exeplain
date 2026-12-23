@@ -73,10 +73,7 @@ const RULES: &[Rule] = &[
             "--upload-file",
             "=@",
         ],
-        note: worrying(
-            "sends data from this PC to the website named on the line",
-            Touch::Network,
-        ),
+        note: worrying("sends data from this PC to a website", Touch::Network),
     },
     Rule {
         all: &[],
@@ -213,12 +210,12 @@ const RULES: &[Rule] = &[
     Rule {
         all: &[],
         any: &["set-clipboard", "clipboard.settext", "| clip"],
-        note: worrying("changes what the person has copied", Touch::Money),
+        note: worrying("changes what you have copied", Touch::Money),
     },
     Rule {
         all: &[],
         any: &["get-clipboard", "clipboard.gettext"],
-        note: worrying("reads what the person has copied", Touch::Keyboard),
+        note: worrying("reads what you have copied", Touch::Keyboard),
     },
     Rule {
         all: &[],
@@ -297,6 +294,30 @@ const OWN_FILES: &[&str] = &[
     "onedrive",
 ];
 
+const TALK: &[&str] = &[
+    "echo ",
+    "echo.",
+    "title ",
+    "rem ",
+    "::",
+    "#",
+    ";",
+    "'",
+    "//",
+    "write-host",
+    "write-output",
+    "read-host",
+    "print(",
+    "msgbox",
+    "pause",
+    "windows registry",
+];
+
+pub fn is_talk(line: &str) -> bool {
+    let line = line.trim().trim_start_matches('@').to_lowercase();
+    TALK.iter().any(|word| line.starts_with(word))
+}
+
 pub fn on(line: &str) -> Vec<Note> {
     let line = line.to_lowercase().replace(['^', '`'], "");
     let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -314,10 +335,7 @@ pub fn on(line: &str) -> Vec<Note> {
             .any(|word| step.trim_start().trim_start_matches('@').starts_with(word))
     });
     if deletes && line.contains(['*', '\\']) && OWN_FILES.iter().any(has) {
-        out.push(harmful(
-            "permanently deletes the person’s own files",
-            Touch::Files,
-        ));
+        out.push(harmful("permanently deletes your own files", Touch::Files));
     }
     out
 }

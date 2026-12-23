@@ -40,6 +40,7 @@ pub struct Llama {
     backend: &'static LlamaBackend,
     model: LlamaModel,
     threads: i32,
+    large: bool,
 }
 
 impl Llama {
@@ -59,6 +60,7 @@ impl Llama {
         let model = open(999)
             .or_else(|_| open(0))
             .map_err(|error| LoadError(error.to_string()))?;
+        let large = model.vocab().tokenize(b"<|turn>", false, true).len() == 1;
         let threads = std::thread::available_parallelism().map_or(4, |count| {
             let count = count.get();
             if count > 4 {
@@ -71,6 +73,7 @@ impl Llama {
             backend,
             model,
             threads: threads.min(16) as i32,
+            large,
         })
     }
 
@@ -80,7 +83,15 @@ impl Llama {
         let mut add = |text: &str, special: bool| {
             tokens.extend(vocab.tokenize(text.as_bytes(), false, special));
         };
-        add("<bos><|turn>user\n", true);
+        let (open, close) = if self.large {
+            ("<bos><|turn>user\n", "<turn|>\n<|turn>model\n")
+        } else {
+            (
+                "<|im_start|>user\n",
+                "<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+            )
+        };
+        add(open, true);
         add(&ask.instructions, false);
         add("\n\nFILE CONTENT\n", false);
         add(&ask.content, false);
@@ -92,12 +103,16 @@ impl Llama {
             );
             add(&ask.notes, false);
         }
-        add("<turn|>\n<|turn>model\n", true);
+        add(close, true);
         tokens
     }
 }
 
 impl Writer for Llama {
+    fn can_judge(&self) -> bool {
+        self.large
+    }
+
     fn write(&self, ask: &Ask) -> Result<String, String> {
         let text = |error: &dyn fmt::Display| error.to_string();
         let started = Instant::now();

@@ -30,6 +30,7 @@ pub struct Ask {
 }
 
 pub trait Writer: Send + Sync {
+    fn can_judge(&self) -> bool;
     fn write(&self, ask: &Ask) -> Result<String, String>;
 }
 
@@ -71,13 +72,83 @@ struct Page {
     lines: Vec<(usize, String)>,
 }
 
+type Noted = Vec<(usize, Vec<Note>)>;
+
 #[derive(Default)]
 struct Notebook {
     findings: Vec<Checked>,
     summaries: Vec<String>,
+    warnings: Vec<String>,
     accused: Option<String>,
     all_safe: bool,
     noted: bool,
+}
+
+impl Page {
+    fn noted(&self) -> Noted {
+        self.lines
+            .iter()
+            .map(|(number, line)| (*number, notes::on(line)))
+            .filter(|(_, notes)| !notes.is_empty())
+            .collect()
+    }
+
+    fn hints(&self, noted: &Noted) -> String {
+        if noted.is_empty() {
+            return "No worrying commands were recognised.\n".to_owned();
+        }
+        noted
+            .iter()
+            .flat_map(|(number, notes)| {
+                notes
+                    .iter()
+                    .map(move |note| format!("Line {number}: this line {}.\n", note.text))
+            })
+            .collect()
+    }
+}
+
+fn record(book: &Casebook, page: &Page, noted: &Noted, into: &mut Notebook) {
+    into.noted |= !noted.is_empty();
+    for (number, notes) in noted {
+        let line = page.lines.iter().find(|(at, _)| at == number);
+        let excerpt = line.map_or("", |(_, line)| line.as_str());
+        for note in notes {
+            into.findings.push(Checked {
+                text: sentence(note.text),
+                touch: note.touch,
+                harmful: note.weight > Weight::Ordinary,
+                evidence: vec![(
+                    book.place_label(&page.part, &format!("line:{number}")),
+                    text::plain(excerpt, 240),
+                )],
+            });
+        }
+    }
+}
+
+fn signs(noted: &Noted) -> Vec<Note> {
+    let mut signs: Vec<Note> = Vec::new();
+    for note in noted.iter().flat_map(|(_, notes)| notes) {
+        if note.weight > Weight::Ordinary && !signs.contains(note) {
+            signs.push(*note);
+        }
+    }
+    signs
+}
+
+fn backed(signs: &[Note]) -> bool {
+    signs.len() > 1 || signs.iter().any(|note| note.weight == Weight::Harmful)
+}
+
+fn describe(subject: &str, actions: impl Iterator<Item = &'static str>) -> String {
+    let actions: Vec<_> = actions.take(3).collect();
+    match actions.as_slice() {
+        [] => String::new(),
+        [only] => format!("{subject} {only}."),
+        [first, last] => format!("{subject} {first} and {last}."),
+        [first, second, last, ..] => format!("{subject} {first}, {second} and {last}."),
+    }
 }
 
 impl LocalReader {
@@ -90,21 +161,46 @@ impl LocalReader {
         serde_json::from_str(&reply).map_err(|error| ReadError::Failed(error.to_string()))
     }
 
-    fn page(&self, book: &Casebook, page: &Page, into: &mut Notebook) -> Result<(), ReadError> {
-        let noted: Vec<(usize, Vec<Note>)> = page
+    fn plain_page(
+        &self,
+        book: &Casebook,
+        page: &Page,
+        into: &mut Notebook,
+    ) -> Result<(), ReadError> {
+        let noted = page.noted();
+        record(book, page, &noted, into);
+        into.all_safe = false;
+        let signs = signs(&noted);
+        if !signs.is_empty() {
+            let summary = describe("This file", signs.iter().map(|note| note.text));
+            if backed(&signs) && into.accused.is_none() {
+                into.accused = Some(summary.clone());
+            }
+            into.warnings.push(summary);
+            return Ok(());
+        }
+        let content: String = page
             .lines
             .iter()
-            .map(|(number, line)| (*number, notes::on(line)))
-            .filter(|(_, notes)| !notes.is_empty())
+            .filter(|(_, line)| !notes::is_talk(line))
+            .map(|(number, line)| format!("{number}| {line}\n"))
             .collect();
-        let hints: String = noted
-            .iter()
-            .flat_map(|(number, notes)| {
-                notes
-                    .iter()
-                    .map(move |note| format!("Line {number}: this line {}.\n", note.text))
-            })
-            .collect();
+        if content.is_empty() {
+            return Ok(());
+        }
+        let answer: Summary = self.ask(&Ask {
+            instructions: brief::LOCAL_PLAIN.to_owned(),
+            content,
+            notes: page.hints(&noted),
+            schema: SUMMARY,
+        })?;
+        into.summaries.push(text::plain(&answer.summary, 280));
+        Ok(())
+    }
+
+    fn page(&self, book: &Casebook, page: &Page, into: &mut Notebook) -> Result<(), ReadError> {
+        let noted = page.noted();
+        let hints = page.hints(&noted);
         let content = page
             .lines
             .iter()
@@ -113,29 +209,11 @@ impl LocalReader {
         let answer: PageAnswer = self.ask(&Ask {
             instructions: brief::LOCAL.to_owned(),
             content: format!("File name: {}\n{content}", text::plain(&page.name, 120)),
-            notes: if hints.is_empty() {
-                "No worrying commands were recognised.\n".to_owned()
-            } else {
-                hints
-            },
+            notes: hints,
             schema: PAGE_ANSWER,
         })?;
+        record(book, page, &noted, into);
         let place = |number: usize| format!("line:{number}");
-        for (number, notes) in &noted {
-            let line = page.lines.iter().find(|(at, _)| at == number);
-            let excerpt = line.map_or("", |(_, line)| line.as_str());
-            for note in notes {
-                into.findings.push(Checked {
-                    text: sentence(note.text),
-                    touch: note.touch,
-                    harmful: note.weight > Weight::Ordinary,
-                    evidence: vec![(
-                        book.place_label(&page.part, &place(*number)),
-                        text::plain(excerpt, 240),
-                    )],
-                });
-            }
-        }
         for point in answer.findings {
             let known = noted.iter().any(|(number, _)| *number == point.line);
             if known || !book.proves(&page.part, &place(point.line), &point.quote) {
@@ -151,20 +229,13 @@ impl LocalReader {
                 )],
             });
         }
-        let mut signs: Vec<&Note> = noted
-            .iter()
-            .flat_map(|(_, notes)| notes)
-            .filter(|note| note.weight > Weight::Ordinary)
-            .collect();
-        signs.sort_by_key(|note| note.text);
-        signs.dedup();
-        let backed = signs.len() > 1 || signs.iter().any(|note| note.weight == Weight::Harmful);
+        let signs = signs(&noted);
+        let backed = backed(&signs);
         let summary = text::plain(&answer.summary, 280);
         if backed && answer.verdict == View::Unsafe && into.accused.is_none() {
             into.accused = Some(summary.clone());
         }
         into.all_safe &= answer.verdict == View::Safe;
-        into.noted |= !noted.is_empty();
         into.summaries.push(summary);
         Ok(())
     }
@@ -203,6 +274,19 @@ impl LocalReader {
                     text::plain(place.trim_start_matches("import:"), 240),
                 )],
             });
+        }
+        if !self.writer.can_judge() {
+            into.summaries.push(match can.is_empty() {
+                true => "This is a program. What it is for isn’t clear.".to_owned(),
+                false => describe(
+                    "This program is able to",
+                    can.iter().map(|(touch, _)| ability(*touch)).map(|text| {
+                        text.trim_start_matches("It is able to ")
+                            .trim_end_matches('.')
+                    }),
+                ),
+            });
+            return Ok(());
         }
         let abilities: String = can
             .iter()
@@ -244,7 +328,11 @@ impl LocalReader {
                             break;
                         }
                         left -= 1;
-                        self.page(book, &page, &mut notebook)?;
+                        if self.writer.can_judge() {
+                            self.page(book, &page, &mut notebook)?;
+                        } else {
+                            self.plain_page(book, &page, &mut notebook)?;
+                        }
                     }
                 }
                 Kind::Program => {
@@ -259,7 +347,8 @@ impl LocalReader {
                 _ => {}
             }
         }
-        let summary = match (&notebook.accused, notebook.summaries.as_slice()) {
+        let warning = notebook.accused.as_ref().or(notebook.warnings.first());
+        let summary = match (warning, notebook.summaries.as_slice()) {
             (Some(summary), _) => summary.clone(),
             (None, []) => {
                 "Exeplain couldn’t read enough of this file to be sure what it does.".to_owned()
@@ -276,6 +365,9 @@ impl LocalReader {
             }
         };
         let mut unread = book.gap_sentences();
+        if !programs && !self.writer.can_judge() {
+            unread.push("The small AI can describe files but can’t clear them as safe.".to_owned());
+        }
         if programs {
             unread.push(
                 "The AI on this PC can describe programs but can’t clear them as safe.".to_owned(),
@@ -377,6 +469,6 @@ fn ability(touch: Touch) -> &'static str {
         Touch::OtherPrograms => "It is able to start or control other programs.",
         Touch::SecurityTools => "It is able to ask Windows for extra powers.",
         Touch::SystemSettings => "It is able to change Windows settings.",
-        Touch::Money | Touch::Nothing => "It uses ordinary Windows features.",
+        Touch::Money | Touch::Nothing => "It is able to use ordinary Windows features.",
     }
 }

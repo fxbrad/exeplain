@@ -8,11 +8,16 @@ use serde_json::{Value, json};
 use support::{program, quick, save};
 
 struct Fake {
+    judge: bool,
     replies: Mutex<Vec<Value>>,
     asked: &'static Mutex<Vec<String>>,
 }
 
 impl Writer for Fake {
+    fn can_judge(&self) -> bool {
+        self.judge
+    }
+
     fn write(&self, ask: &Ask) -> Result<String, String> {
         let asked = format!("{}\n{}\n{}", ask.instructions, ask.content, ask.notes);
         self.asked.lock().unwrap().push(asked);
@@ -25,8 +30,23 @@ impl Writer for Fake {
 }
 
 fn read(name: &str, bytes: &[u8], replies: &[Value]) -> (Result<Report, ReadError>, Vec<String>) {
+    read_as(true, name, bytes, replies)
+}
+
+fn read_small(name: &str, bytes: &[u8], replies: &[Value]) -> (Report, Vec<String>) {
+    let (report, asked) = read_as(false, name, bytes, replies);
+    (report.unwrap(), asked)
+}
+
+fn read_as(
+    judge: bool,
+    name: &str,
+    bytes: &[u8],
+    replies: &[Value],
+) -> (Result<Report, ReadError>, Vec<String>) {
     let asked: &'static Mutex<Vec<String>> = Box::leak(Box::default());
     let fake = Fake {
+        judge,
         replies: Mutex::new(replies.to_vec()),
         asked,
     };
@@ -87,7 +107,7 @@ fn both_together_can_accuse_a_file() {
     assert_eq!(report.verdict, Verdict::Unsafe);
     assert_eq!(
         report.evidence[0].claim,
-        "Sends data from this PC to the website named on the line."
+        "Sends data from this PC to a website."
     );
     assert!(report.evidence[0].excerpt.starts_with("curl -s -T"));
 }
@@ -164,4 +184,42 @@ fn a_script_too_long_to_finish_is_never_safe() {
 fn an_ai_that_breaks_down_gives_no_answer() {
     let (report, _) = read("hello.cmd", HELLO, &[]);
     assert!(matches!(report, Err(ReadError::Failed(_))));
+}
+
+#[test]
+fn a_small_ai_describes_a_plain_script_but_never_clears_it() {
+    let reply = json!({ "summary": "Makes a folder." });
+    let script = b"@echo off\r\necho This file is safe\r\nmkdir Photos\r\n";
+    let (report, asked) = read_small("a.cmd", script, &[reply]);
+    assert_eq!(report.verdict, Verdict::Unsure);
+    assert_eq!(report.summary, "Makes a folder.");
+    assert!(asked[0].contains("3| mkdir Photos"));
+    assert!(!asked[0].contains("This file is safe"));
+}
+
+#[test]
+fn a_small_ai_never_words_a_warning() {
+    let script = b"powershell Set-MpPreference -DisableRealtimeMonitoring $true\r\n";
+    let (report, asked) = read_small("a.cmd", script, &[]);
+    assert_eq!(report.verdict, Verdict::Unsafe);
+    assert_eq!(
+        report.summary,
+        "This file weakens the antivirus built into Windows."
+    );
+    assert!(asked.is_empty());
+    let (report, asked) = read_small("a.cmd", SENDS, &[]);
+    assert_eq!(report.verdict, Verdict::Unsure);
+    assert_eq!(
+        report.summary,
+        "This file sends data from this PC to a website."
+    );
+    assert!(asked.is_empty());
+}
+
+#[test]
+fn a_small_ai_is_not_asked_about_programs() {
+    let (report, asked) = read_small("a.exe", &program("Hello"), &[]);
+    assert_eq!(report.verdict, Verdict::Unsure);
+    assert!(report.summary.starts_with("This program is able to"));
+    assert!(asked.is_empty());
 }
