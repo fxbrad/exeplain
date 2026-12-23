@@ -1,5 +1,4 @@
 use std::{
-    env,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
@@ -16,7 +15,10 @@ use windows::Win32::System::Threading::{
     GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
 };
 
-use crate::dialog::{Choice, ask};
+use crate::{
+    dialog::{Choice, ask},
+    settings,
+};
 
 const MODEL: LocalModel<'static> = LocalModel::SMALL;
 const IDLE: Duration = Duration::from_secs(300);
@@ -121,8 +123,8 @@ fn read(
 }
 
 fn prepare(desk: &Desk, path: &Path) -> Result<LocalReader, Option<String>> {
-    let folder = env::var_os("LOCALAPPDATA")
-        .map(|base| PathBuf::from(base).join("Exeplain").join("model"))
+    let folder = settings::data_folder()
+        .map(|data| data.join("model"))
         .ok_or_else(|| Some("Exeplain couldn’t find a place to keep its AI.".to_string()))?;
     let model = match MODEL.installed(&folder) {
         Some(model) => model,

@@ -22,7 +22,7 @@
 **Know what a file does before you open it.** Exeplain lives inside File Explorer on Windows 11. Point at a file and a small popup tells you whether it looks safe. Ask why, and it explains what the file does in plain words.
 
 > [!IMPORTANT]
-> Exeplain is at an early stage. The popup, the quick checks and a small AI that runs on your PC work, but there is no installer yet, and this page describes the whole plan.
+> Exeplain is at an early stage. The popup, the right-click item, the quick checks and a small AI that runs on your PC work, but there is no release to download yet, and this page describes the whole plan.
 
 ## How it looks
 
@@ -115,10 +115,12 @@ You need Windows 11, [Rust](https://rustup.rs), [CMake](https://cmake.org), [LLV
 ```powershell
 git clone https://github.com/fxbrad/exeplain
 cd exeplain
-cargo run --release
+cargo run --release -- --here
 ```
 
-Exeplain then sits beside the clock. Rest the pointer on a program or script in File Explorer to see the popup. To stop it, right-click its icon and choose **Quit Exeplain**.
+That runs Exeplain without installing it. To install it for your Windows account, open `target\release\exeplain.exe` and choose **Install**. It appears under **Installed apps** in Windows Settings, where you can remove it again.
+
+Exeplain sits beside the clock. Rest the pointer on a program or script in File Explorer to see the popup. For the full answer, right-click the file, pick **Show more options**, then **What does this do?** To stop Exeplain, right-click its icon and choose **Quit Exeplain**.
 
 ## Questions
 

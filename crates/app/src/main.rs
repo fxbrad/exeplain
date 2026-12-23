@@ -12,6 +12,8 @@ mod downloads;
 mod explorer;
 #[cfg(windows)]
 mod hover;
+#[cfg(windows)]
+mod install;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod place;
 #[cfg(windows)]
@@ -27,7 +29,16 @@ mod tray;
 
 #[cfg(windows)]
 fn main() -> windows::core::Result<()> {
-    hover::run()
+    let mut arguments = std::env::args_os().skip(1);
+    match arguments.next().as_deref().and_then(|first| first.to_str()) {
+        None => install::start(),
+        Some("--uninstall") => install::remove(),
+        Some("--explain") => match arguments.next() {
+            Some(path) => hover::explain(path.into()),
+            None => Ok(()),
+        },
+        Some(_) => hover::run(None),
+    }
 }
 
 #[cfg(not(windows))]
