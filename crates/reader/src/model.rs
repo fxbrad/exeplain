@@ -40,7 +40,14 @@ impl fmt::Display for FetchError {
 impl std::error::Error for FetchError {}
 
 impl LocalModel<'static> {
-    pub const BUILT_IN: Self = Self {
+    pub const SMALL: Self = Self {
+        file: "Qwen3-0.6B-Q4_K_M.gguf",
+        url: "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf",
+        bytes: 396_705_472,
+        sha256: "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+    };
+
+    pub const LARGE: Self = Self {
         file: "gemma-4-E2B-it-Q4_K_M.gguf",
         url: "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/0314792d7f1f7e229411f620751375812bb9faf2/gemma-4-E2B-it-Q4_K_M.gguf",
         bytes: 3_106_738_272,
