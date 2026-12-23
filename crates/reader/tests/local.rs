@@ -2,6 +2,7 @@ mod support;
 
 use std::sync::Mutex;
 
+use base64::Engine;
 use exeplain_common::{Answer, FactKind, ReadError, Reader, Report, Verdict};
 use exeplain_reader::{Ask, Limits, LocalReader, Writer};
 use serde_json::{Value, json};
@@ -222,4 +223,46 @@ fn a_small_ai_is_not_asked_about_programs() {
     assert_eq!(report.verdict, Verdict::Unsure);
     assert!(report.summary.starts_with("This program is able to"));
     assert!(asked.is_empty());
+}
+
+fn signed(inside: &[u8]) -> Vec<u8> {
+    let mut block = vec![0x30, 0x82];
+    let head = [
+        0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02,
+    ];
+    block.extend(((head.len() + inside.len()) as u16).to_be_bytes());
+    block.extend(head);
+    block.extend(inside);
+    signature_lines(&block)
+}
+
+fn signature_lines(block: &[u8]) -> Vec<u8> {
+    let mut script = String::from("Get-Date\r\n# SIG # Begin signature block\r\n");
+    let text = base64::engine::general_purpose::STANDARD.encode(block);
+    for line in text.as_bytes().chunks(64) {
+        script += &format!("# {}\r\n", str::from_utf8(line).unwrap());
+    }
+    script += "# SIG # End signature block\r\n";
+    script.into_bytes()
+}
+
+#[test]
+fn a_signature_is_not_mistaken_for_hidden_code() {
+    let certificate = b"http://www.example.com/pkiops/certs/Example.crt ".repeat(12);
+    let summary = json!({ "summary": "It shows the date." });
+    let (report, asked) = read_small("a.ps1", &signed(&certificate), &[summary]);
+    assert_eq!(asked.len(), 1);
+    assert_eq!(report.summary, "It shows the date.");
+}
+
+#[test]
+fn code_posing_as_a_signature_is_still_read() {
+    let hidden = b"Set-MpPreference -DisableRealtimeMonitoring $true; Start-Sleep 1;".repeat(3);
+    let summary = json!({ "summary": "It shows the date." });
+    let (report, _) = read_small(
+        "a.ps1",
+        &signature_lines(&hidden),
+        &[summary.clone(), summary],
+    );
+    assert_eq!(report.verdict, Verdict::Unsafe);
 }

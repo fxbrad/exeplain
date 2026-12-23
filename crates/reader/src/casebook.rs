@@ -9,6 +9,10 @@ use crate::text::{self, Located};
 use crate::touch::{self, Touch};
 use crate::unpack::{self, Kind, find};
 
+const SIGNED_DATA: &[u8] = &[
+    0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x07, 0x02,
+];
+
 const AIMED_AT_READER: &[&str] = &[
     "ignore previous instructions",
     "ignore all previous instructions",
@@ -367,7 +371,7 @@ impl Casebook {
                 continue;
             }
             let id = part.id.clone();
-            for quote in encoded_runs(&part.lines.concat()) {
+            for quote in encoded_runs(&unsigned(&part.lines)) {
                 let room =
                     self.parts.len() < self.limits.parts && self.used < self.limits.total_bytes;
                 let Ok(bytes) =
@@ -618,6 +622,41 @@ fn speaks_to_reader(lines: &[String], strings: &[Located]) -> bool {
         window.drain(..keep);
     }
     false
+}
+
+fn unsigned(lines: &[String]) -> String {
+    let Some(start) = lines
+        .iter()
+        .rposition(|line| line.trim() == "# SIG # Begin signature block")
+    else {
+        return lines.concat();
+    };
+    let mut rest = lines[start + 1..]
+        .iter()
+        .map(|line| line.trim())
+        .filter(|line| !line.is_empty());
+    if rest.next_back() != Some("# SIG # End signature block") {
+        return lines.concat();
+    }
+    let Some(body) = rest
+        .map(|line| line.strip_prefix("# "))
+        .collect::<Option<String>>()
+    else {
+        return lines.concat();
+    };
+    let before = lines[..start].concat();
+    match decode(body.as_bytes(), Method::Base64, "", body.len()) {
+        Ok(bytes) if is_signature(&bytes) => before,
+        _ => format!("{before}\n{body}"),
+    }
+}
+
+fn is_signature(bytes: &[u8]) -> bool {
+    let [0x30, 0x82, high, low, rest @ ..] = bytes else {
+        return false;
+    };
+    let size = usize::from(u16::from_be_bytes([*high, *low]));
+    rest.len() == size && rest.starts_with(SIGNED_DATA)
 }
 
 fn encoded_runs(text: &str) -> Vec<String> {
