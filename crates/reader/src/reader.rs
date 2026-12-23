@@ -50,24 +50,10 @@ impl AiReader {
 impl Reader for AiReader {
     fn read(&self, file: &Path, quick: &Report) -> Result<Report, ReadError> {
         let provider = self.provider.as_deref().ok_or(ReadError::NotConfigured)?;
-        let size = std::fs::metadata(file).map_err(failed)?.len();
-        if size > self.limits.file_bytes as u64 {
+        let Some((name, bytes)) = load(file, quick, &self.limits)? else {
             return Ok(too_large(quick));
-        }
-        let bytes = std::fs::read(file).map_err(failed)?;
-        let sha256 = fingerprint(&bytes);
-        if !sha256.eq_ignore_ascii_case(&quick.sha256) {
-            return Err(ReadError::Changed);
-        }
-        let name = file
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let signer = quick
-            .facts
-            .iter()
-            .find(|fact| fact.kind == FactKind::Publisher && fact.answer == Answer::Yes)
-            .and_then(|fact| fact.detail.as_deref());
+        };
+        let signer = signer(quick);
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -87,6 +73,33 @@ impl Reader for AiReader {
     }
 }
 
+pub fn load(
+    file: &Path,
+    quick: &Report,
+    limits: &Limits,
+) -> Result<Option<(String, Vec<u8>)>, ReadError> {
+    if std::fs::metadata(file).map_err(failed)?.len() > limits.file_bytes as u64 {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(file).map_err(failed)?;
+    if !fingerprint(&bytes).eq_ignore_ascii_case(&quick.sha256) {
+        return Err(ReadError::Changed);
+    }
+    let name = file
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(Some((name, bytes)))
+}
+
+pub fn signer(quick: &Report) -> Option<&str> {
+    quick
+        .facts
+        .iter()
+        .find(|fact| fact.kind == FactKind::Publisher && fact.answer == Answer::Yes)
+        .and_then(|fact| fact.detail.as_deref())
+}
+
 pub fn fingerprint(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -98,7 +111,7 @@ fn failed(error: impl std::fmt::Display) -> ReadError {
     ReadError::Failed(error.to_string())
 }
 
-fn report(quick: &Report, outcome: Outcome) -> Report {
+pub fn report(quick: &Report, outcome: Outcome) -> Report {
     let mut facts: Vec<Fact> = KINDS
         .iter()
         .map(|(touch, kind)| {

@@ -11,6 +11,7 @@ const EXECUTABLE: u32 = 0x2000_0000;
 const CODE_ENTROPY: f64 = 7.2;
 const DATA_ENTROPY: f64 = 7.95;
 const LARGE_DATA: usize = 512 << 10;
+const LOOK_BACK: u64 = 80;
 const LARGE_EXTRA: usize = 64 << 10;
 
 #[derive(Debug, Clone)]
@@ -214,6 +215,20 @@ impl Program {
             });
         }
         out
+    }
+
+    pub fn around(&self, bytes: &[u8], at: u64, strings: &[Located]) -> Vec<Line> {
+        for back in (0..=LOOK_BACK).rev() {
+            let Some(start) = at.checked_sub(back) else {
+                continue;
+            };
+            let lines = self.code(bytes, start, LOOK_BACK as usize, strings);
+            if let Some(index) = lines.iter().position(|line| line.address == at) {
+                let from = index.saturating_sub(14);
+                return lines.into_iter().skip(from).take(24).collect();
+            }
+        }
+        Vec::new()
     }
 
     fn describe(&self, bytes: &[u8], target: u64, strings: &[Located]) -> Option<String> {

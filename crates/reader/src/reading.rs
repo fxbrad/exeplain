@@ -204,7 +204,7 @@ fn problems(book: &Casebook, submission: &Submission) -> Vec<String> {
     out
 }
 
-fn prove(book: &Casebook, findings: Vec<Finding>) -> (Vec<Finding>, bool) {
+pub fn prove(book: &Casebook, findings: Vec<Finding>) -> (Vec<Finding>, bool) {
     let before = findings.len();
     let kept: Vec<_> = findings
         .into_iter()
@@ -281,7 +281,7 @@ async fn judge(
     Ok(None)
 }
 
-fn settle(
+pub fn settle(
     book: &Casebook,
     wanted: Opinion,
     summary: &str,

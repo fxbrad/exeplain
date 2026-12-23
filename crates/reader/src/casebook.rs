@@ -67,7 +67,7 @@ impl Casebook {
         book
     }
 
-    fn gap(&mut self, part: &str, reason: &str) {
+    pub fn gap(&mut self, part: &str, reason: &str) {
         let gap = (part.to_owned(), reason.to_owned());
         if !self.gaps.contains(&gap) {
             self.gaps.push(gap);
@@ -358,6 +358,66 @@ impl Casebook {
         Ok(json!({ "used_at": shown }))
     }
 
+    pub fn unwrap_layers(&mut self) {
+        let mut index = 0;
+        while index < self.parts.len() && index < self.limits.parts {
+            let part = &self.parts[index];
+            index += 1;
+            if !matches!(part.kind, Kind::Script | Kind::Shortcut) {
+                continue;
+            }
+            let id = part.id.clone();
+            for quote in encoded_runs(&part.lines.concat()) {
+                let room =
+                    self.parts.len() < self.limits.parts && self.used < self.limits.total_bytes;
+                let Ok(bytes) =
+                    decode(quote.as_bytes(), Method::Base64, "", self.limits.part_bytes)
+                else {
+                    continue;
+                };
+                let name = format!("decoded from {id}");
+                let kind = unpack::identify(&name, &bytes);
+                if !room {
+                    self.gap(&id, "It holds too many hidden layers to read them all.");
+                } else if kind == Kind::Text {
+                    self.add(&format!("{name}.ps1"), bytes, Some(&id), 1);
+                } else if kind != Kind::Data {
+                    self.add(&name, bytes, Some(&id), 1);
+                } else if quote.len() >= 200 {
+                    self.gap(&id, "It holds scrambled data that couldn’t be decoded.");
+                }
+            }
+        }
+    }
+
+    pub fn code_around(&self, id: &str, at: u64) -> Vec<String> {
+        let Ok(part) = self.part(id) else {
+            return Vec::new();
+        };
+        let Some(program) = &part.program else {
+            return Vec::new();
+        };
+        program
+            .around(&part.bytes, at, &part.strings)
+            .iter()
+            .map(|line| format!("code:{:#x}  {}", line.address, line.text))
+            .collect()
+    }
+
+    pub fn use_sites(&mut self, id: &str, place: &str, limit: usize) -> Vec<u64> {
+        let _ = self.uses(id, place);
+        let Ok(part) = self.part(id) else {
+            return Vec::new();
+        };
+        let Some(program) = &part.program else {
+            return Vec::new();
+        };
+        match find_import(program, place) {
+            Some(import) => program.uses(&part.bytes, import.slot, limit),
+            None => Vec::new(),
+        }
+    }
+
     pub fn decode(
         &mut self,
         id: &str,
@@ -558,6 +618,15 @@ fn speaks_to_reader(lines: &[String], strings: &[Located]) -> bool {
         window.drain(..keep);
     }
     false
+}
+
+fn encoded_runs(text: &str) -> Vec<String> {
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')))
+        .filter(|run| run.len() >= 40 && run.len() % 4 != 1)
+        .filter(|run| run.bytes().any(|b| b.is_ascii_uppercase()))
+        .filter(|run| run.bytes().any(|b| b.is_ascii_lowercase()))
+        .map(str::to_owned)
+        .collect()
 }
 
 fn find_import<'a>(program: &'a Program, place: &str) -> Option<&'a Import> {
