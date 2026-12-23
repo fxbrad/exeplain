@@ -1,25 +1,29 @@
 use exeplain_common::{Answer, FactKind, Verdict};
 use windows::{
     Win32::{
-        Foundation::HWND,
+        Foundation::{HWND, RECT},
         Graphics::{
             Direct2D::{
                 Common::{
-                    D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U, D2D1_FIGURE_BEGIN_FILLED,
-                    D2D1_FIGURE_END_CLOSED,
+                    D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U, D2D1_ALPHA_MODE_IGNORE,
+                    D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_PIXEL_FORMAT,
                 },
                 D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
                 D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINE_JOIN_ROUND,
                 D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
-                D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1CreateFactory, ID2D1Factory,
-                ID2D1HwndRenderTarget, ID2D1PathGeometry, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+                D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1CreateFactory, ID2D1DCRenderTarget,
+                ID2D1Factory, ID2D1HwndRenderTarget, ID2D1PathGeometry, ID2D1RenderTarget,
+                ID2D1SolidColorBrush, ID2D1StrokeStyle,
             },
             DirectWrite::{
                 DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_METRICS,
-                DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
+                DWRITE_TEXT_RANGE, DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat,
+                IDWriteTextLayout,
             },
+            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+            Gdi::HDC,
         },
     },
     core::{Result, w},
@@ -159,7 +163,7 @@ impl Painter {
 
     pub fn layout(&self, content: &Content) -> Result<Layout> {
         let mut pieces = vec![];
-        let (headline, headline_size) = self.text(&content.headline, true, f32::MAX)?;
+        let (headline, headline_size) = self.text(&content.headline, true, 13.0, f32::MAX)?;
         let text_x = PAD + ICON + GAP;
         pieces.push(Piece {
             text: headline,
@@ -171,7 +175,7 @@ impl Painter {
         let mut height = HEAD;
         let mut button = None;
         if let Some(label) = content.button() {
-            let (text, size) = self.text(label, false, f32::MAX)?;
+            let (text, size) = self.text(label, false, 13.0, f32::MAX)?;
             let button_width = size.width + BUTTON_PAD * 2.0;
             width = text_x + headline_size.width + GAP + button_width + 4.0;
             if content.more {
@@ -194,7 +198,7 @@ impl Painter {
         if content.more {
             let inner = width - PAD * 2.0;
             let mut y = HEAD + 9.0;
-            let (text, size) = self.text(&content.summary, false, inner)?;
+            let (text, size) = self.text(&content.summary, false, 13.0, inner)?;
             pieces.push(Piece {
                 text,
                 x: PAD,
@@ -205,7 +209,7 @@ impl Painter {
             let mut labels = vec![];
             let mut widest = 0.0f32;
             for (label, _, _) in &content.facts {
-                let (text, size) = self.text(label, false, f32::MAX)?;
+                let (text, size) = self.text(label, false, 13.0, f32::MAX)?;
                 widest = widest.max(size.width);
                 labels.push(text);
             }
@@ -217,7 +221,8 @@ impl Painter {
                     y,
                     ink: Ink::Quiet,
                 });
-                let (text, size) = self.text(value, *strong, (width - PAD - value_x).max(40.0))?;
+                let (text, size) =
+                    self.text(value, *strong, 13.0, (width - PAD - value_x).max(40.0))?;
                 pieces.push(Piece {
                     text,
                     x: value_x,
@@ -305,20 +310,8 @@ impl Painter {
                 };
                 target.FillRoundedRectangle(&shape, &brush(theme.pressed)?);
             }
-            let scale = ICON / 24.0;
-            target.SetTransform(&Matrix3x2 {
-                m11: scale,
-                m22: scale,
-                m31: PAD,
-                m32: (HEAD - ICON) / 2.0,
-                ..Default::default()
-            });
-            target.FillGeometry(&self.page, &tone, None);
-            let mark = brush(theme.mark)?;
-            for (from, to) in mark_lines(layout.verdict) {
-                target.DrawLine(point(*from), point(*to), &mark, 2.2, &self.round);
-            }
-            target.SetTransform(&Matrix3x2::identity());
+            let corner = (PAD, (HEAD - ICON) / 2.0);
+            self.mark(target, layout.verdict, theme, corner, ICON, (0.0, 0.0))?;
             if layout.more {
                 let line = brush(theme.line)?;
                 target.DrawLine(
@@ -348,7 +341,60 @@ impl Painter {
         }
     }
 
-    fn text(&self, text: &str, bold: bool, width: f32) -> Result<(IDWriteTextLayout, D2D_SIZE_F)> {
+    pub fn canvas(&self, canvas: HDC, area: RECT, unit: f32) -> Result<ID2D1DCRenderTarget> {
+        unsafe {
+            let target = self
+                .draw
+                .CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+                    pixelFormat: D2D1_PIXEL_FORMAT {
+                        format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                        alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                    },
+                    dpiX: 96.0 * unit,
+                    dpiY: 96.0 * unit,
+                    ..Default::default()
+                })?;
+            target.BindDC(canvas, &area)?;
+            Ok(target)
+        }
+    }
+
+    pub fn mark(
+        &self,
+        target: &ID2D1RenderTarget,
+        verdict: Verdict,
+        theme: &Theme,
+        corner: (f32, f32),
+        size: f32,
+        origin: (f32, f32),
+    ) -> Result<()> {
+        let scale = size / 24.0;
+        unsafe {
+            let tone = target.CreateSolidColorBrush(&color(theme.tone(verdict)), None)?;
+            let mark = target.CreateSolidColorBrush(&color(theme.mark), None)?;
+            target.SetTransform(&Matrix3x2 {
+                m11: scale,
+                m22: scale,
+                m31: corner.0 + origin.0,
+                m32: corner.1 + origin.1,
+                ..Default::default()
+            });
+            target.FillGeometry(&self.page, &tone, None);
+            for (from, to) in mark_lines(verdict) {
+                target.DrawLine(point(*from), point(*to), &mark, 2.2, &self.round);
+            }
+            target.SetTransform(&Matrix3x2::translation(origin.0, origin.1));
+        }
+        Ok(())
+    }
+
+    pub fn text(
+        &self,
+        text: &str,
+        bold: bool,
+        size: f32,
+        width: f32,
+    ) -> Result<(IDWriteTextLayout, D2D_SIZE_F)> {
         let units: Vec<u16> = text.encode_utf16().collect();
         let format = if bold { &self.bold } else { &self.normal };
         let mut metrics = DWRITE_TEXT_METRICS::default();
@@ -356,6 +402,11 @@ impl Painter {
             let layout = self
                 .write
                 .CreateTextLayout(&units, format, width.min(4000.0), 4000.0)?;
+            let all = DWRITE_TEXT_RANGE {
+                startPosition: 0,
+                length: units.len() as u32,
+            };
+            layout.SetFontSize(size, all)?;
             layout.GetMetrics(&mut metrics)?;
             layout
         };
@@ -367,7 +418,7 @@ impl Painter {
     }
 }
 
-fn point((x, y): (f32, f32)) -> Vector2 {
+pub fn point((x, y): (f32, f32)) -> Vector2 {
     Vector2 { x, y }
 }
 

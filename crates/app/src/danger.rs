@@ -6,21 +6,18 @@ use windows::{
         System::Com::{
             CLSCTX_ALL, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize,
         },
-        UI::{
-            Controls::{
-                TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TASKDIALOGCONFIG_0, TD_WARNING_ICON,
-                TDF_ALLOW_DIALOG_CANCELLATION, TDF_SIZE_TO_CONTENT, TaskDialogIndirect,
-            },
-            Shell::{
-                FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOFX_RECYCLEONDELETE,
-                FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
-            },
+        UI::Shell::{
+            FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOFX_RECYCLEONDELETE,
+            FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
         },
     },
-    core::{HSTRING, PCWSTR, Result, w},
+    core::{HSTRING, Result},
 };
 
-use crate::settings;
+use crate::{
+    dialog::{Choice, ask},
+    settings,
+};
 
 const DELETE: i32 = 100;
 const KEEP: i32 = 101;
@@ -42,7 +39,18 @@ pub fn warn(path: &Path, report: &Report) {
         let choice = ask(
             &format!("{name} isn’t safe"),
             &format!("{} Nothing has been deleted.", report.summary),
-            &[(DELETE, w!("Delete it")), (KEEP, w!("Keep it"))],
+            vec![
+                Choice {
+                    id: DELETE,
+                    text: "Delete it",
+                    main: true,
+                },
+                Choice {
+                    id: KEEP,
+                    text: "Keep it",
+                    main: false,
+                },
+            ],
         );
         match choice {
             Ok(DELETE) => {
@@ -50,7 +58,11 @@ pub fn warn(path: &Path, report: &Report) {
                     let _ = ask(
                         &format!("{name} couldn’t be deleted"),
                         "It is still on your PC. Don’t open it. Another app may be using it.",
-                        &[(KEEP, w!("OK"))],
+                        vec![Choice {
+                            id: KEEP,
+                            text: "OK",
+                            main: false,
+                        }],
                     );
                 }
             }
@@ -61,34 +73,6 @@ pub fn warn(path: &Path, report: &Report) {
         }
         unsafe { CoUninitialize() };
     });
-}
-
-fn ask(title: &str, detail: &str, choices: &[(i32, PCWSTR)]) -> Result<i32> {
-    let (title, detail) = (HSTRING::from(title), HSTRING::from(detail));
-    let buttons: Vec<TASKDIALOG_BUTTON> = choices
-        .iter()
-        .map(|(id, text)| TASKDIALOG_BUTTON {
-            nButtonID: *id,
-            pszButtonText: *text,
-        })
-        .collect();
-    let config = TASKDIALOGCONFIG {
-        cbSize: size_of::<TASKDIALOGCONFIG>() as u32,
-        dwFlags: TDF_ALLOW_DIALOG_CANCELLATION | TDF_SIZE_TO_CONTENT,
-        pszWindowTitle: w!("Exeplain"),
-        Anonymous1: TASKDIALOGCONFIG_0 {
-            pszMainIcon: TD_WARNING_ICON,
-        },
-        pszMainInstruction: PCWSTR(title.as_ptr()),
-        pszContent: PCWSTR(detail.as_ptr()),
-        cButtons: buttons.len() as u32,
-        pButtons: buttons.as_ptr(),
-        nDefaultButton: choices[0].0,
-        ..Default::default()
-    };
-    let mut choice = 0;
-    unsafe { TaskDialogIndirect(&config, Some(&mut choice), None, None)? };
-    Ok(choice)
 }
 
 fn delete(path: &Path) -> Result<()> {
