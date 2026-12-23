@@ -33,7 +33,7 @@ use windows::{
             Shell::ShellExecuteW,
             WindowsAndMessaging::{
                 FindWindowW, GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos,
-                GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowTextW,
+                GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowTextW, IsWindow,
                 IsWindowVisible, PostMessageW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOWNORMAL,
                 SetCursorPos, SetForegroundWindow, WM_CLOSE, WM_COMMAND, WM_KEYDOWN,
                 WindowFromPoint,
@@ -63,6 +63,12 @@ impl Drop for Stage {
                 Default::default(),
                 Default::default(),
             );
+        }
+        let start = Instant::now();
+        while unsafe { IsWindow(Some(self.explorer)) }.as_bool()
+            && start.elapsed() < Duration::from_secs(10)
+        {
+            thread::sleep(Duration::from_millis(50));
         }
         let _ = fs::remove_dir_all(&self.folder);
     }
