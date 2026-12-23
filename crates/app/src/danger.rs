@@ -1,6 +1,6 @@
 use std::{path::Path, thread};
 
-use exeplain_common::Report;
+use exeplain_common::{Report, Verdict};
 use windows::{
     Win32::{
         System::Com::{
@@ -37,6 +37,7 @@ pub fn warn(path: &Path, report: &Report) {
             .to_string_lossy()
             .into_owned();
         let choice = ask(
+            Some(Verdict::Unsafe),
             &format!("{name} isn’t safe"),
             &format!("{} Nothing has been deleted.", report.summary),
             vec![
@@ -56,6 +57,7 @@ pub fn warn(path: &Path, report: &Report) {
             Ok(DELETE) => {
                 if delete(&path).is_err() || path.exists() {
                     let _ = ask(
+                        Some(Verdict::Unsafe),
                         &format!("{name} couldn’t be deleted"),
                         "It is still on your PC. Don’t open it. Another app may be using it.",
                         vec![Choice {

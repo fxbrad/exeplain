@@ -66,13 +66,17 @@ impl Drop for Stage {
     }
 }
 
-fn wait<T>(what: &str, mut attempt: impl FnMut() -> Option<T>) -> T {
+fn wait<T>(what: &str, attempt: impl FnMut() -> Option<T>) -> T {
+    wait_for(20, what, attempt)
+}
+
+fn wait_for<T>(seconds: u64, what: &str, mut attempt: impl FnMut() -> Option<T>) -> T {
     let start = Instant::now();
     loop {
         if let Some(found) = attempt() {
             return found;
         }
-        if start.elapsed() > Duration::from_secs(20) {
+        if start.elapsed() > Duration::from_secs(seconds) {
             picture("failed");
             describe();
             panic!("gave up waiting for {what}");
@@ -308,10 +312,10 @@ fn answers_beside_the_file() {
 
     stage.point_at(2);
     wait("the answer for tidy.cmd", || {
-        popup().filter(|(_, text)| text == "tidy.cmd: Not sure about this one")
+        popup().filter(|(_, text)| text == "tidy.cmd: Not checked yet")
     });
     thread::sleep(Duration::from_millis(300));
-    picture("unsure");
+    picture("unchecked");
 
     unsafe { SetCursorPos(2, 2).unwrap() };
     wait("the popup to close", || popup().is_none().then_some(()));
@@ -373,4 +377,44 @@ fn warns_about_a_dangerous_download() {
 
     app.kill().unwrap();
     app.wait().unwrap();
+}
+
+#[test]
+#[ignore = "downloads the AI"]
+fn reads_a_file_with_the_ai() {
+    let _mouse = MOUSE.lock();
+    let stage = Stage::open();
+    let titled = |wanted: &str| popup().filter(|(_, text)| text.contains(wanted));
+
+    stage.point_at(2);
+    let (window, _) = wait("the answer for tidy.cmd", || titled("Not checked yet"));
+    thread::sleep(Duration::from_millis(300));
+    let place = area(window);
+    glide(POINT {
+        x: place.right - 90,
+        y: (place.top + place.bottom) / 2,
+    });
+    thread::sleep(Duration::from_millis(200));
+    click();
+    let question = wait("the download question", warning);
+    thread::sleep(Duration::from_millis(500));
+    picture("question");
+    choose(question, 100);
+
+    unsafe {
+        let _ = SetForegroundWindow(stage.explorer);
+    }
+    stage.point_at(2);
+    wait("the download to show", || titled("Downloading the AI"));
+    picture("downloading");
+    let (window, _) = wait_for(400, "the AI's answer", || titled("Not sure about this one"));
+    let place = area(window);
+    glide(POINT {
+        x: place.right - 24,
+        y: (place.top + place.bottom) / 2,
+    });
+    thread::sleep(Duration::from_millis(200));
+    click();
+    thread::sleep(Duration::from_millis(500));
+    picture("reading");
 }

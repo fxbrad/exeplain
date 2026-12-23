@@ -17,6 +17,8 @@ mod place;
 #[cfg(windows)]
 mod popup;
 #[cfg(windows)]
+mod reading;
+#[cfg(windows)]
 mod settings;
 #[cfg(windows)]
 mod theme;

@@ -56,6 +56,7 @@ struct Button {
 
 struct Scene {
     painter: Painter,
+    verdict: Option<Verdict>,
     theme: Theme,
     unit: f32,
     title: IDWriteTextLayout,
@@ -71,11 +72,16 @@ thread_local! {
     static SCENE: RefCell<Option<Scene>> = const { RefCell::new(None) };
 }
 
-pub fn ask(title: &str, detail: &str, choices: Vec<Choice>) -> Result<i32> {
+pub fn ask(
+    verdict: Option<Verdict>,
+    title: &str,
+    detail: &str,
+    choices: Vec<Choice>,
+) -> Result<i32> {
     let mut pointer = POINT::default();
     unsafe { GetCursorPos(&mut pointer)? };
     let (screen, scale) = screen_at(pointer);
-    let scene = Scene::new(title, detail, choices, scale * theme::text_scale())?;
+    let scene = Scene::new(verdict, title, detail, choices, scale * theme::text_scale())?;
     let px = |value: f32| (value * scene.unit).round() as i32;
     let (width, height) = (px(WIDTH), px(scene.height));
     let left = screen.left + (screen.width() - width) / 2;
@@ -249,7 +255,13 @@ fn draw(canvas: HDC, area: RECT, corner: (i32, i32), pressed: Option<i32>) {
 }
 
 impl Scene {
-    fn new(title: &str, detail: &str, choices: Vec<Choice>, unit: f32) -> Result<Self> {
+    fn new(
+        verdict: Option<Verdict>,
+        title: &str,
+        detail: &str,
+        choices: Vec<Choice>,
+        unit: f32,
+    ) -> Result<Self> {
         let painter = Painter::new()?;
         let title_width = WIDTH - SIDE * 2.0 - ICON - 12.0;
         let (title, title_size) = painter.text(title, true, 18.0, title_width)?;
@@ -283,6 +295,7 @@ impl Scene {
         }
         Ok(Self {
             painter,
+            verdict,
             theme: Theme::current(),
             unit,
             title,
@@ -309,7 +322,7 @@ impl Scene {
         let theme = &self.theme;
         let brush = |rgb: u32| unsafe { target.CreateSolidColorBrush(&color(rgb), None) };
         let text = brush(theme.text)?;
-        let tone = brush(theme.tone(Verdict::Unsafe))?;
+        let tone = brush(theme.tint(self.verdict))?;
         let mark = brush(theme.mark)?;
         let quiet = brush(theme.quiet)?;
         let held = brush(theme.pressed)?;
@@ -317,7 +330,7 @@ impl Scene {
             target.BeginDraw();
             target.Clear(Some(&color(theme.back)));
             self.painter
-                .mark(target, Verdict::Unsafe, theme, (SIDE, TOP), ICON, origin)?;
+                .mark(target, self.verdict, theme, (SIDE, TOP), ICON, origin)?;
             let plain = Default::default();
             target.DrawTextLayout(
                 point((SIDE + ICON + 12.0, self.title_y)),
