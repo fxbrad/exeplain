@@ -15,13 +15,14 @@
   <a href="#your-files-stay-yours">Privacy</a> ·
   <a href="#free-and-paid">Free and paid</a> ·
   <a href="#roadmap">Roadmap</a> ·
+  <a href="#build-it-yourself">Build it</a> ·
   <a href="#questions">Questions</a>
 </p>
 
 **Know what a file does before you open it.** Exeplain lives inside File Explorer on Windows 11. Point at a file and a small popup tells you whether it looks safe. Ask why, and it explains what the file does in plain words.
 
 > [!IMPORTANT]
-> Exeplain is at the design stage. There is nothing to install yet, and this page describes what is being built.
+> Exeplain is at an early stage. The popup and the checks that run on your PC work, but there is no installer yet, and this page describes the whole plan.
 
 ## How it looks
 
@@ -101,9 +102,21 @@ Everything that runs on your PC will be free and open source. A subscription wil
 
 - [x] Design the popup
 - [ ] Test how well files can be read and explained
-- [ ] Prototype the popup in File Explorer
+- [x] Prototype the popup in File Explorer
 - [ ] First release for Windows 11
 - [ ] Automatic checks beyond the Downloads folder
+
+## Build it yourself
+
+You need Windows 11 and [Rust](https://rustup.rs).
+
+```powershell
+git clone https://github.com/fxbrad/exeplain
+cd exeplain
+cargo run --release
+```
+
+Exeplain then sits beside the clock. Rest the pointer on a program or script in File Explorer to see the popup. To stop it, right-click its icon and choose **Quit Exeplain**.
 
 ## Questions
 

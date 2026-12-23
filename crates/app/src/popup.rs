@@ -1,0 +1,415 @@
+use exeplain_common::{Answer, FactKind, Verdict};
+use windows::{
+    Win32::{
+        Foundation::HWND,
+        Graphics::{
+            Direct2D::{
+                Common::{
+                    D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U, D2D1_FIGURE_BEGIN_FILLED,
+                    D2D1_FIGURE_END_CLOSED,
+                },
+                D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_SMALL, D2D1_CAP_STYLE_ROUND,
+                D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
+                D2D1_HWND_RENDER_TARGET_PROPERTIES, D2D1_LINE_JOIN_ROUND,
+                D2D1_RENDER_TARGET_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+                D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1CreateFactory, ID2D1Factory,
+                ID2D1HwndRenderTarget, ID2D1PathGeometry, ID2D1SolidColorBrush, ID2D1StrokeStyle,
+            },
+            DirectWrite::{
+                DWRITE_FACTORY_TYPE_SHARED, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_METRICS,
+                DWriteCreateFactory, IDWriteFactory, IDWriteTextFormat, IDWriteTextLayout,
+            },
+        },
+    },
+    core::{Result, w},
+};
+use windows_numerics::{Matrix3x2, Vector2};
+
+use crate::{
+    checks::Outcome,
+    theme::{Theme, color},
+};
+
+const WIDE: f32 = 320.0;
+const HEAD: f32 = 36.0;
+const PAD: f32 = 10.0;
+const ICON: f32 = 20.0;
+const GAP: f32 = 8.0;
+const BUTTON_PAD: f32 = 10.0;
+
+pub struct Content {
+    pub verdict: Verdict,
+    pub headline: String,
+    summary: String,
+    facts: Vec<(String, String, bool)>,
+    pub more: bool,
+}
+
+impl Content {
+    pub fn new(outcome: Option<&Outcome>, more: bool) -> Self {
+        let Some(outcome) = outcome else {
+            return Self {
+                verdict: Verdict::Unchecked,
+                headline: "Checking it now…".into(),
+                summary: String::new(),
+                facts: vec![],
+                more: false,
+            };
+        };
+        let verdict = outcome.verdict();
+        let mut summary = outcome.summary().to_string();
+        let mut facts = vec![];
+        if let Outcome::Checked(report) = outcome {
+            for part in &report.unread {
+                summary.push('\n');
+                summary.push_str(part);
+            }
+            for fact in &report.facts {
+                let strong = fact.kind != FactKind::Publisher && fact.answer == Answer::Yes;
+                facts.push((fact.kind.label().to_string(), fact.text(), strong));
+            }
+        }
+        Self {
+            verdict,
+            headline: verdict.headline().into(),
+            summary,
+            facts,
+            more,
+        }
+    }
+
+    fn button(&self) -> Option<&'static str> {
+        (!self.summary.is_empty()).then_some(if self.more { "Less" } else { "Why?" })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Ink {
+    Text,
+    Quiet,
+    Link,
+    Strong,
+}
+
+struct Piece {
+    text: IDWriteTextLayout,
+    x: f32,
+    y: f32,
+    ink: Ink,
+}
+
+pub struct Layout {
+    pub width: f32,
+    pub height: f32,
+    pub button: Option<D2D_RECT_F>,
+    verdict: Verdict,
+    more: bool,
+    pieces: Vec<Piece>,
+}
+
+pub struct Painter {
+    draw: ID2D1Factory,
+    write: IDWriteFactory,
+    normal: IDWriteTextFormat,
+    bold: IDWriteTextFormat,
+    page: ID2D1PathGeometry,
+    round: ID2D1StrokeStyle,
+    target: Option<ID2D1HwndRenderTarget>,
+}
+
+impl Painter {
+    pub fn new() -> Result<Self> {
+        unsafe {
+            let draw: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+            let write: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let format = |weight| {
+                write.CreateTextFormat(
+                    w!("Segoe UI"),
+                    None,
+                    weight,
+                    DWRITE_FONT_STYLE_NORMAL,
+                    DWRITE_FONT_STRETCH_NORMAL,
+                    13.0,
+                    w!("en-GB"),
+                )
+            };
+            let round = draw.CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    startCap: D2D1_CAP_STYLE_ROUND,
+                    endCap: D2D1_CAP_STYLE_ROUND,
+                    dashCap: D2D1_CAP_STYLE_ROUND,
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    miterLimit: 10.0,
+                    ..Default::default()
+                },
+                None,
+            )?;
+            Ok(Self {
+                normal: format(DWRITE_FONT_WEIGHT_NORMAL)?,
+                bold: format(DWRITE_FONT_WEIGHT_SEMI_BOLD)?,
+                page: page(&draw)?,
+                round,
+                draw,
+                write,
+                target: None,
+            })
+        }
+    }
+
+    pub fn layout(&self, content: &Content) -> Result<Layout> {
+        let mut pieces = vec![];
+        let (headline, headline_size) = self.text(&content.headline, true, f32::MAX)?;
+        let text_x = PAD + ICON + GAP;
+        pieces.push(Piece {
+            text: headline,
+            x: text_x,
+            y: (HEAD - headline_size.height) / 2.0,
+            ink: Ink::Text,
+        });
+        let mut width = text_x + headline_size.width + PAD + 2.0;
+        let mut height = HEAD;
+        let mut button = None;
+        if let Some(label) = content.button() {
+            let (text, size) = self.text(label, false, f32::MAX)?;
+            let button_width = size.width + BUTTON_PAD * 2.0;
+            width = text_x + headline_size.width + GAP + button_width + 4.0;
+            if content.more {
+                width = width.max(WIDE);
+            }
+            let left = width - 4.0 - button_width;
+            pieces.push(Piece {
+                text,
+                x: left + BUTTON_PAD,
+                y: (HEAD - size.height) / 2.0,
+                ink: Ink::Link,
+            });
+            button = Some(D2D_RECT_F {
+                left,
+                top: 3.0,
+                right: width - 4.0,
+                bottom: HEAD - 3.0,
+            });
+        }
+        if content.more {
+            let inner = width - PAD * 2.0;
+            let mut y = HEAD + 9.0;
+            let (text, size) = self.text(&content.summary, false, inner)?;
+            pieces.push(Piece {
+                text,
+                x: PAD,
+                y,
+                ink: Ink::Text,
+            });
+            y += size.height + 9.0;
+            let mut labels = vec![];
+            let mut widest = 0.0f32;
+            for (label, _, _) in &content.facts {
+                let (text, size) = self.text(label, false, f32::MAX)?;
+                widest = widest.max(size.width);
+                labels.push(text);
+            }
+            let value_x = PAD + widest + 14.0;
+            for (label, (_, value, strong)) in labels.into_iter().zip(&content.facts) {
+                pieces.push(Piece {
+                    text: label,
+                    x: PAD,
+                    y,
+                    ink: Ink::Quiet,
+                });
+                let (text, size) = self.text(value, *strong, (width - PAD - value_x).max(40.0))?;
+                pieces.push(Piece {
+                    text,
+                    x: value_x,
+                    y,
+                    ink: if *strong { Ink::Strong } else { Ink::Text },
+                });
+                y += size.height + 4.0;
+            }
+            height = y + 6.0;
+        }
+        Ok(Layout {
+            width: width.ceil(),
+            height: height.ceil(),
+            button,
+            verdict: content.verdict,
+            more: content.more,
+            pieces,
+        })
+    }
+
+    pub fn forget_window(&mut self) {
+        self.target = None;
+    }
+
+    pub fn paint(
+        &mut self,
+        window: HWND,
+        size: (i32, i32),
+        unit: f32,
+        layout: &Layout,
+        theme: &Theme,
+        pointed: bool,
+    ) -> Result<()> {
+        let target = match &self.target {
+            Some(target) => target.clone(),
+            None => self.connect(window, size, unit)?,
+        };
+        let result = self.draw(&target, layout, theme, pointed);
+        self.target = result.is_ok().then_some(target);
+        result
+    }
+
+    fn connect(&self, window: HWND, size: (i32, i32), unit: f32) -> Result<ID2D1HwndRenderTarget> {
+        unsafe {
+            self.draw.CreateHwndRenderTarget(
+                &D2D1_RENDER_TARGET_PROPERTIES {
+                    dpiX: 96.0 * unit,
+                    dpiY: 96.0 * unit,
+                    ..Default::default()
+                },
+                &D2D1_HWND_RENDER_TARGET_PROPERTIES {
+                    hwnd: window,
+                    pixelSize: D2D_SIZE_U {
+                        width: size.0 as u32,
+                        height: size.1 as u32,
+                    },
+                    ..Default::default()
+                },
+            )
+        }
+    }
+
+    fn draw(
+        &self,
+        target: &ID2D1HwndRenderTarget,
+        layout: &Layout,
+        theme: &Theme,
+        pointed: bool,
+    ) -> Result<()> {
+        let brush = |rgb: u32| -> Result<ID2D1SolidColorBrush> {
+            unsafe { target.CreateSolidColorBrush(&color(rgb), None) }
+        };
+        let tone = brush(theme.tone(layout.verdict))?;
+        let text = brush(theme.text)?;
+        let quiet = brush(theme.quiet)?;
+        let link = brush(theme.link)?;
+        unsafe {
+            target.BeginDraw();
+            target.Clear(Some(&color(theme.back)));
+            if let Some(area) = layout.button.filter(|_| pointed) {
+                let shape = D2D1_ROUNDED_RECT {
+                    rect: area,
+                    radiusX: 5.0,
+                    radiusY: 5.0,
+                };
+                target.FillRoundedRectangle(&shape, &brush(theme.pressed)?);
+            }
+            let scale = ICON / 24.0;
+            target.SetTransform(&Matrix3x2 {
+                m11: scale,
+                m22: scale,
+                m31: PAD,
+                m32: (HEAD - ICON) / 2.0,
+                ..Default::default()
+            });
+            target.FillGeometry(&self.page, &tone, None);
+            let mark = brush(theme.mark)?;
+            for (from, to) in mark_lines(layout.verdict) {
+                target.DrawLine(point(*from), point(*to), &mark, 2.2, &self.round);
+            }
+            target.SetTransform(&Matrix3x2::identity());
+            if layout.more {
+                let line = brush(theme.line)?;
+                target.DrawLine(
+                    point((PAD, HEAD)),
+                    point((layout.width - PAD, HEAD)),
+                    &line,
+                    1.0,
+                    None,
+                );
+            }
+            for piece in &layout.pieces {
+                let ink = match piece.ink {
+                    Ink::Text => &text,
+                    Ink::Quiet => &quiet,
+                    Ink::Link => &link,
+                    Ink::Strong if layout.verdict == Verdict::Unsafe => &tone,
+                    Ink::Strong => &text,
+                };
+                target.DrawTextLayout(
+                    point((piece.x, piece.y)),
+                    &piece.text,
+                    ink,
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                );
+            }
+            target.EndDraw(None, None)
+        }
+    }
+
+    fn text(&self, text: &str, bold: bool, width: f32) -> Result<(IDWriteTextLayout, D2D_SIZE_F)> {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let format = if bold { &self.bold } else { &self.normal };
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        let layout = unsafe {
+            let layout = self
+                .write
+                .CreateTextLayout(&units, format, width.min(4000.0), 4000.0)?;
+            layout.GetMetrics(&mut metrics)?;
+            layout
+        };
+        let size = D2D_SIZE_F {
+            width: metrics.widthIncludingTrailingWhitespace,
+            height: metrics.height,
+        };
+        Ok((layout, size))
+    }
+}
+
+fn point((x, y): (f32, f32)) -> Vector2 {
+    Vector2 { x, y }
+}
+
+type Line = ((f32, f32), (f32, f32));
+
+fn mark_lines(verdict: Verdict) -> &'static [Line] {
+    match verdict {
+        Verdict::Safe => &[((8.5, 11.0), (11.2, 13.7)), ((11.2, 13.7), (16.2, 8.3))],
+        Verdict::Unsafe => &[((9.0, 7.8), (15.5, 14.3)), ((15.5, 7.8), (9.0, 14.3))],
+        Verdict::Unsure => &[((12.3, 6.3), (12.3, 11.3)), ((12.3, 14.5), (12.3, 14.6))],
+        Verdict::Unchecked => &[((9.0, 11.0), (15.5, 11.0))],
+    }
+}
+
+fn page(draw: &ID2D1Factory) -> Result<ID2D1PathGeometry> {
+    unsafe {
+        let shape = draw.CreatePathGeometry()?;
+        let sink = shape.Open()?;
+        let corner = |x: f32, y: f32| D2D1_ARC_SEGMENT {
+            point: point((x, y)),
+            size: D2D_SIZE_F {
+                width: 2.0,
+                height: 2.0,
+            },
+            rotationAngle: 0.0,
+            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
+            arcSize: D2D1_ARC_SIZE_SMALL,
+        };
+        sink.BeginFigure(point((6.0, 2.0)), D2D1_FIGURE_BEGIN_FILLED);
+        sink.AddLines(&[point((15.0, 2.0)), point((21.0, 8.0)), point((21.0, 16.0))]);
+        sink.AddArc(&corner(19.0, 18.0));
+        sink.AddLines(&[
+            point((12.5, 18.0)),
+            point((7.5, 22.5)),
+            point((7.5, 18.0)),
+            point((6.0, 18.0)),
+        ]);
+        sink.AddArc(&corner(4.0, 16.0));
+        sink.AddLine(point((4.0, 4.0)));
+        sink.AddArc(&corner(6.0, 2.0));
+        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+        sink.Close()?;
+        Ok(shape)
+    }
+}
