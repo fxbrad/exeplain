@@ -203,8 +203,10 @@ fn evidence(found: Matches) -> Vec<Evidence> {
 fn decode(bytes: &[u8]) -> Option<String> {
     let wide = |bytes: &[u8], read: fn([u8; 2]) -> u16| {
         let units: Vec<u16> = bytes
-            .chunks_exact(2)
-            .map(|pair| read([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| read(*pair))
             .collect();
         String::from_utf16(&units).ok()
     };

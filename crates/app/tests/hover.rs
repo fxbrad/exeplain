@@ -30,9 +30,10 @@ use windows::{
                 SendInput,
             },
             WindowsAndMessaging::{
-                FindWindowW, GetSystemMetrics, GetWindowRect, GetWindowTextW, IsWindowVisible,
-                PostMessageW, SM_CXSCREEN, SM_CYSCREEN, SetCursorPos, SetForegroundWindow,
-                WM_CLOSE,
+                FindWindowW, GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos,
+                GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowTextW,
+                IsWindowVisible, PostMessageW, SM_CXSCREEN, SM_CYSCREEN, SetCursorPos,
+                SetForegroundWindow, WM_CLOSE, WindowFromPoint,
             },
         },
     },
@@ -70,6 +71,7 @@ fn wait<T>(what: &str, mut attempt: impl FnMut() -> Option<T>) -> T {
         }
         if start.elapsed() > Duration::from_secs(20) {
             picture("failed");
+            describe();
             panic!("gave up waiting for {what}");
         }
         thread::sleep(Duration::from_millis(50));
@@ -85,6 +87,23 @@ fn popup() -> Option<(HWND, String)> {
         let mut text = [0u16; 200];
         let length = GetWindowTextW(window, &mut text) as usize;
         Some((window, String::from_utf16_lossy(&text[..length])))
+    }
+}
+
+fn describe() {
+    unsafe {
+        let mut pointer = POINT::default();
+        let _ = GetCursorPos(&mut pointer);
+        let under = GetAncestor(WindowFromPoint(pointer), GA_ROOT);
+        for (what, window) in [("front", GetForegroundWindow()), ("under", under)] {
+            let mut name = [0u16; 64];
+            let length = GetClassNameW(window, &mut name) as usize;
+            println!(
+                "{what}: {window:?} {}",
+                String::from_utf16_lossy(&name[..length])
+            );
+        }
+        println!("pointer: {pointer:?}, popup: {:?}", popup());
     }
 }
 
@@ -218,8 +237,10 @@ impl Stage {
     }
 
     fn point_at(&self, row: usize) {
-        let place = unsafe { self.items()[row].CurrentBoundingRectangle().unwrap() };
-        println!("row {row}: {place:?}");
+        let item = &self.items()[row];
+        let place = unsafe { item.CurrentBoundingRectangle().unwrap() };
+        let (name, id) = unsafe { (item.CurrentName(), item.CurrentAutomationId()) };
+        println!("row {row}: {place:?} {name:?} {id:?}");
         glide(POINT {
             x: place.left + 60,
             y: (place.top + place.bottom) / 2,

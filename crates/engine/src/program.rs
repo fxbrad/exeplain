@@ -24,9 +24,9 @@ fn text_in(bytes: &[u8]) -> String {
     let mut text = String::new();
     collect(bytes.iter().map(|byte| u16::from(*byte)), &mut text);
     for offset in 0..2 {
-        let units = bytes.get(offset..).unwrap_or_default().chunks_exact(2);
+        let units = bytes.get(offset..).unwrap_or_default().as_chunks::<2>().0;
         collect(
-            units.map(|pair| u16::from_le_bytes([pair[0], pair[1]])),
+            units.iter().map(|pair| u16::from_le_bytes(*pair)),
             &mut text,
         );
     }
