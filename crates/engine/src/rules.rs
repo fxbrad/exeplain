@@ -19,10 +19,6 @@ const SENDERS: &[&str] = &[
     "uploadfile(",
     "uploaddata(",
     "uploadstring(",
-    "curl -t ",
-    "curl -f ",
-    "--upload-file",
-    "--data-binary",
 ];
 
 const NETWORK: &[&str] = &[
@@ -80,6 +76,13 @@ pub fn scan_script(source: &str) -> Matches {
             "Sends data away",
             place,
         );
+        if matches.sends.is_none() && curl_sends(line) {
+            matches.sends = Some(Evidence {
+                claim: "Sends data away".into(),
+                location: place(),
+                excerpt: line.trim().chars().take(160).collect(),
+            });
+        }
         note(
             &mut matches.network,
             NETWORK,
@@ -141,5 +144,59 @@ fn note(
             location: place(),
             excerpt: shown.chars().take(160).collect(),
         });
+    }
+}
+
+fn curl_sends(line: &str) -> bool {
+    let mut words = line
+        .split(|c: char| c.is_whitespace() || "\"'`;|&(){}".contains(c))
+        .filter(|word| !word.is_empty());
+    let is_curl = |word: &str| {
+        let name = word.rsplit(['\\', '/']).next().unwrap_or(word);
+        ["curl", "curl.exe"].contains(&name.to_ascii_lowercase().as_str())
+    };
+    words.any(is_curl) && words.any(sends)
+}
+
+fn sends(option: &str) -> bool {
+    const LONG: &[&str] = &["--upload-file", "--form", "--data", "--json"];
+    if option.starts_with("--") {
+        return LONG.iter().any(|name| option.starts_with(name));
+    }
+    option.strip_prefix('-').is_some_and(|flags| {
+        flags
+            .chars()
+            .take_while(|flag| !"AbcCDeEhHKmoPQrtuUwxXyYz".contains(*flag))
+            .any(|flag| "TFd".contains(flag))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::curl_sends;
+
+    #[test]
+    fn spots_curl_uploads_whatever_comes_first() {
+        for line in [
+            "curl -T a.zip https://example.com",
+            "curl -s -T a.zip https://example.com",
+            "curl.exe -sF file=@a.zip https://example.com",
+            "C:\\Windows\\System32\\curl.exe --silent --data-binary @a https://example.com",
+            "echo hi & curl -d @a https://example.com",
+        ] {
+            assert!(curl_sends(line), "{line}");
+        }
+    }
+
+    #[test]
+    fn leaves_curl_downloads_alone() {
+        for line in [
+            "curl -f https://example.com",
+            "curl -fsSL https://example.com -o a.zip",
+            "curl -oTidy.zip https://example.com",
+            "tool -T a.zip",
+        ] {
+            assert!(!curl_sends(line), "{line}");
+        }
     }
 }
