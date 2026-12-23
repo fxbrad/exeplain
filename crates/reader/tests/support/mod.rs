@@ -2,7 +2,8 @@
 
 use std::collections::VecDeque;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -12,6 +13,8 @@ use exeplain_reader::{
     fingerprint,
 };
 use serde_json::{Value, json};
+
+static NEXT: AtomicUsize = AtomicUsize::new(0);
 
 pub type Log = Arc<Mutex<Vec<String>>>;
 
@@ -102,7 +105,11 @@ impl Conversation for Script {
 }
 
 pub fn save(name: &str, bytes: &[u8]) -> PathBuf {
-    let folder = std::env::temp_dir().join(format!("exeplain-{}", fingerprint(bytes)));
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
+        "{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
     std::fs::create_dir_all(&folder).unwrap();
     let path = folder.join(name);
     std::fs::File::create(&path)
