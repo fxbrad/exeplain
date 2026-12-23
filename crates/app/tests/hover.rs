@@ -28,13 +28,13 @@ use windows::{
             HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
             Input::KeyboardAndMouse::{
                 INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEINPUT,
-                SendInput,
+                SendInput, VK_RETURN,
             },
             WindowsAndMessaging::{
                 FindWindowW, GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos,
                 GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowTextW,
                 IsWindowVisible, PostMessageW, SM_CXSCREEN, SM_CYSCREEN, SetCursorPos,
-                SetForegroundWindow, WM_CLOSE, WM_USER, WindowFromPoint,
+                SetForegroundWindow, WM_CLOSE, WM_COMMAND, WM_KEYDOWN, WindowFromPoint,
             },
         },
     },
@@ -319,15 +319,14 @@ fn answers_beside_the_file() {
 
 fn warning() -> Option<HWND> {
     unsafe {
-        FindWindowW(w!("#32770"), w!("Exeplain"))
+        FindWindowW(w!("ExeplainWarning"), None)
             .ok()
             .filter(|window| IsWindowVisible(*window).as_bool())
     }
 }
 
 fn choose(window: HWND, button: usize) {
-    const TDM_CLICK_BUTTON: u32 = WM_USER + 102;
-    unsafe { PostMessageW(Some(window), TDM_CLICK_BUTTON, WPARAM(button), LPARAM(0)).unwrap() };
+    unsafe { PostMessageW(Some(window), WM_COMMAND, WPARAM(button), LPARAM(0)).unwrap() };
     wait("the warning to close", || warning().is_none().then_some(()));
 }
 
@@ -366,7 +365,10 @@ fn warns_about_a_dangerous_download() {
 
     fs::remove_file(&file).unwrap();
     fs::write(&file, source("b")).unwrap();
-    choose(wait("a second warning", warning), 100);
+    let window = wait("a second warning", warning);
+    thread::sleep(Duration::from_millis(300));
+    let enter = WPARAM(VK_RETURN.0.into());
+    unsafe { PostMessageW(Some(window), WM_KEYDOWN, enter, LPARAM(0)).unwrap() };
     wait("the file to be deleted", || (!file.exists()).then_some(()));
 
     app.kill().unwrap();

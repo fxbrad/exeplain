@@ -20,18 +20,21 @@ jobs:
       - run: cargo test --workspace --locked
 
   hover:
+    strategy:
+      matrix:
+        theme: [dark, light]
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme 0
+      - run: Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme ${{ matrix.theme == 'light' && 1 || 0 }}
       - run: cargo test -p exeplain --test hover --locked -- --ignored --nocapture
         env:
           EXEPLAIN_PICTURES: ${{ github.workspace }}\pictures
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pictures
+          name: pictures-${{ matrix.theme }}
           path: pictures
           if-no-files-found: ignore
 

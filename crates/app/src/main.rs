@@ -5,6 +5,8 @@ mod checks;
 #[cfg(windows)]
 mod danger;
 #[cfg(windows)]
+mod dialog;
+#[cfg(windows)]
 mod downloads;
 #[cfg(windows)]
 mod explorer;

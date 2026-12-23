@@ -392,7 +392,7 @@ impl App {
         let title = HSTRING::from(format!("{}: {}", name.to_string_lossy(), content.headline));
         self.theme = Theme::current();
         self.painter.forget_window();
-        self.dress();
+        dress(self.window, &self.theme);
         unsafe {
             let _ = SetWindowTextW(self.window, &title);
             let _ = SetWindowPos(
@@ -406,20 +406,6 @@ impl App {
             );
             let _ = InvalidateRect(Some(self.window), None, false);
         }
-    }
-
-    fn dress(&self) {
-        let set = |attribute, value: u32| unsafe {
-            let _ = DwmSetWindowAttribute(
-                self.window,
-                attribute,
-                (&raw const value).cast(),
-                size_of::<u32>() as u32,
-            );
-        };
-        set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUNDSMALL.0 as u32);
-        set(DWMWA_USE_IMMERSIVE_DARK_MODE, self.theme.dark.into());
-        set(DWMWA_BORDER_COLOR, theme::colorref(self.theme.edge));
     }
 
     fn hide(&mut self) {
@@ -496,7 +482,7 @@ fn pressed(key: u16) -> bool {
     (unsafe { GetAsyncKeyState(key.into()) }) < 0
 }
 
-fn screen_at(point: POINT) -> (Rect, f32) {
+pub fn screen_at(point: POINT) -> (Rect, f32) {
     unsafe {
         let monitor: HMONITOR = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST);
         let mut info = MONITORINFO {
@@ -520,4 +506,18 @@ fn screen_at(point: POINT) -> (Rect, f32) {
         };
         (area, dpi as f32 / 96.0)
     }
+}
+
+pub fn dress(window: HWND, theme: &Theme) {
+    let set = |attribute, value: u32| unsafe {
+        let _ = DwmSetWindowAttribute(
+            window,
+            attribute,
+            (&raw const value).cast(),
+            size_of::<u32>() as u32,
+        );
+    };
+    set(DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUNDSMALL.0 as u32);
+    set(DWMWA_USE_IMMERSIVE_DARK_MODE, theme.dark.into());
+    set(DWMWA_BORDER_COLOR, theme::colorref(theme.edge));
 }
