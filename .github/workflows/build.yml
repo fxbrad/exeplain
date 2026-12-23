@@ -49,6 +49,7 @@ jobs:
       - run: cargo test -p exeplain-reader --features local-gpu --all-targets --release --locked
         env:
           CARGO_TARGET_DIR: D:\t
+          CMAKE_GENERATOR: Ninja
 
   build:
     runs-on: windows-latest
