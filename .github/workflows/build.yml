@@ -58,6 +58,8 @@ jobs:
           Add-Content $env:GITHUB_ENV "VULKAN_SDK=$sdk"
           Add-Content $env:GITHUB_PATH "$sdk\Bin"
       - run: cargo test -p exeplain-reader --features local-gpu --all-targets --release --locked
+        env:
+          CARGO_TARGET_DIR: D:\t
 
   build:
     runs-on: windows-latest
