@@ -176,7 +176,7 @@ impl Casebook {
         let shown = self.parts.iter().skip(from).take(150).map(|part| {
             json!({
                 "part": part.id,
-                "name": clip(&part.name, 200),
+                "name": text::clip(&part.name, 200),
                 "inside": part.parent,
                 "kind": part.kind.label(),
                 "bytes": part.bytes.len(),
@@ -193,7 +193,7 @@ impl Casebook {
         let part = self.part(id)?;
         let mut out = json!({
             "part": part.id,
-            "name": clip(&part.name, 200),
+            "name": text::clip(&part.name, 200),
             "kind": part.kind.label(),
             "bytes": part.bytes.len(),
             "lines": part.lines.len(),
@@ -230,7 +230,7 @@ impl Casebook {
             "notable_imports": notable,
             "all_imports": libraries.into_iter().take(60).collect::<BTreeMap<_, _>>(),
             "exports": program.exports.iter().take(100)
-                .map(|(name, at)| format!("{} code:{at:#x}", clip(name, 100)))
+                .map(|(name, at)| format!("{} code:{at:#x}", text::clip(name, 100)))
                 .collect::<Vec<_>>(),
         });
         Ok(out)
@@ -302,7 +302,7 @@ impl Casebook {
                 if !text.to_lowercase().contains(&query) {
                     continue;
                 }
-                let text = clip(text, 400);
+                let text = text::clip(text, 400);
                 size += text.len() + 40;
                 if out.len() >= 80 || size > RESULT_LIMIT {
                     break 'parts;
@@ -510,7 +510,7 @@ impl Casebook {
                 let line = line as usize;
                 let from = line.saturating_sub(6);
                 let shown = part.lines.iter().skip(from).take(12);
-                clip(
+                text::clip(
                     &shown.map(String::as_str).collect::<Vec<_>>().join("\n"),
                     6000,
                 )
@@ -647,8 +647,4 @@ fn number(value: &str) -> Option<u64> {
         Some(hex) => u64::from_str_radix(hex, 16).ok(),
         None => value.parse().ok(),
     }
-}
-
-fn clip(text: &str, limit: usize) -> String {
-    text.chars().take(limit).collect()
 }

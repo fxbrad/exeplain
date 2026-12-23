@@ -6,6 +6,10 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+local = ["dep:llama-cpp-2"]
+local-gpu = ["local", "llama-cpp-2/vulkan"]
+
 [dependencies]
 anthropic = "0.5"
 async-trait = "0.1"
@@ -16,6 +20,8 @@ exeplain-common.workspace = true
 flate2 = "1"
 goblin.workspace = true
 iced-x86 = { version = "1", default-features = false, features = ["std", "decoder", "nasm", "instr_info"] }
+llama-cpp-2 = { version = "0.1.161", optional = true, default-features = false, features = ["common"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 schemars = "1"
 serde.workspace = true
 serde_json.workspace = true
@@ -26,3 +32,7 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 [dev-dependencies]
 anthropic = { version = "0.5", features = ["test-util"] }
 tokio = { version = "1", features = ["macros", "rt"] }
+
+[[example]]
+name = "local"
+required-features = ["local"]

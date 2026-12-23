@@ -239,7 +239,7 @@ fn program(book: &mut Casebook, id: &str, room: usize) -> Value {
     out
 }
 
-fn strings(book: &Casebook, id: &str, room: usize) -> (Value, bool) {
+pub fn strings(book: &Casebook, id: &str, room: usize) -> (Value, bool) {
     let Some(part) = book.parts.iter().find(|part| part.id == id) else {
         return (json!([]), true);
     };

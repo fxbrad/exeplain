@@ -160,7 +160,7 @@ fn publisher(quick: &Report) -> Option<Fact> {
         .cloned()
 }
 
-fn too_large(quick: &Report) -> Report {
+pub fn too_large(quick: &Report) -> Report {
     Report {
         sha256: quick.sha256.clone(),
         verdict: Verdict::Unsure,

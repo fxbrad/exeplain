@@ -123,6 +123,10 @@ pub fn squash(text: &str) -> String {
         .to_lowercase()
 }
 
+pub fn clip(text: &str, limit: usize) -> String {
+    text.chars().take(limit).collect()
+}
+
 pub fn plain(text: &str, limit: usize) -> String {
     let words = text.split_whitespace().filter_map(|word| {
         let lower = word.to_lowercase();
