@@ -22,7 +22,7 @@
 **Know what a file does before you open it.** Exeplain lives inside File Explorer on Windows 11. Point at a file and a small popup tells you whether it looks safe. Ask why, and it explains what the file does in plain words.
 
 > [!IMPORTANT]
-> Exeplain is at an early stage. The popup and the checks that run on your PC work, but there is no installer yet, and this page describes the whole plan.
+> Exeplain is at an early stage. The popup, the quick checks and a small AI that runs on your PC work, but there is no installer yet, and this page describes the whole plan.
 
 ## How it looks
 
@@ -83,6 +83,7 @@ Exeplain is written in [Rust](https://www.rust-lang.org), which gives native spe
 ## Your files stay yours
 
 - **Quick checks send a fingerprint, not the file.** A fingerprint is a short code worked out from the file’s contents.
+- **“Check it” reads the file on your PC.** The AI is a 397 MB download that Exeplain asks about first, and the file isn’t sent anywhere.
 - **Uploads need your yes.** A file leaves your PC only when you ask for a deep read.
 - **Pointing at a file never uploads it.**
 - **Nothing is deleted behind your back.** Exeplain warns, and you decide.
@@ -96,7 +97,8 @@ Everything that runs on your PC will be free and open source. A subscription wil
 | Popup and right-click menu | ✅ | ✅ |
 | Quick checks for known files | ✅ | ✅ |
 | Reports already made for the same file | ✅ | ✅ |
-| Deep reads of new files | With your own AI account | Done for you |
+| Reads by the small AI on your PC | ✅ | ✅ |
+| Deep reads by a larger AI | With your own AI | Done for you |
 
 ## Roadmap
 
@@ -108,7 +110,7 @@ Everything that runs on your PC will be free and open source. A subscription wil
 
 ## Build it yourself
 
-You need Windows 11 and [Rust](https://rustup.rs).
+You need Windows 11, [Rust](https://rustup.rs), [CMake](https://cmake.org), [LLVM](https://llvm.org) and the C++ tools that Rust’s installer offers to add.
 
 ```powershell
 git clone https://github.com/fxbrad/exeplain

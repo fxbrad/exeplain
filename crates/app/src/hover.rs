@@ -1,10 +1,15 @@
 use std::{
     cell::RefCell,
+    collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::mpsc::{Receiver, Sender, channel},
+    sync::{
+        Arc,
+        mpsc::{Receiver, Sender, channel},
+    },
     time::{Duration, Instant},
 };
 
+use exeplain_common::{Report, Verdict};
 use windows::{
     Win32::{
         Foundation::{
@@ -43,10 +48,11 @@ use windows::{
 
 use crate::{
     checks::{self, Outcome},
-    downloads,
+    danger, downloads,
     explorer::{self, Item, Question},
     place::{self, Rect},
-    popup::{Content, Layout, Painter},
+    popup::{Action, Content, Layout, Painter},
+    reading::{self, Desk, Finished, Step},
     theme::{self, Theme},
     tray,
 };
@@ -65,6 +71,7 @@ struct Shown {
     item: Item,
     outcome: Option<Outcome>,
     more: bool,
+    step: Step,
     start_x: i32,
     area: Option<Rect>,
     layout: Option<Layout>,
@@ -87,7 +94,13 @@ struct App {
     looked_at: Option<Instant>,
     next_id: u64,
     shown: Option<Shown>,
-    pointed: bool,
+    pointed: Option<Action>,
+    read: Sender<(PathBuf, Report)>,
+    finished: Receiver<Finished>,
+    desk: Arc<Desk>,
+    waiting: HashSet<PathBuf>,
+    answers: HashMap<String, Report>,
+    problems: HashMap<PathBuf, String>,
     dismissed: Option<PathBuf>,
     pace: u32,
 }
@@ -159,7 +172,7 @@ extern "system" fn on_message(window: HWND, message: u32, w: WPARAM, l: LPARAM) 
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONUP => with_app(App::click),
         WM_SETCURSOR => {
-            let shape = if with_app(|app| app.pointed) {
+            let shape = if with_app(|app| app.pointed.is_some()) {
                 IDC_HAND
             } else {
                 IDC_ARROW
@@ -198,6 +211,9 @@ impl App {
         let (check, paths) = channel();
         let (outcomes, checked) = channel();
         checks::listen(paths, outcomes);
+        let (read, jobs) = channel();
+        let (done, finished) = channel();
+        let desk = reading::listen(jobs, done);
         Ok(Self {
             window,
             painter: Painter::new()?,
@@ -212,7 +228,13 @@ impl App {
             looked_at: None,
             next_id: 0,
             shown: None,
-            pointed: false,
+            pointed: None,
+            read,
+            finished,
+            desk,
+            waiting: HashSet::new(),
+            answers: HashMap::new(),
+            problems: HashMap::new(),
             dismissed: None,
             pace: SLOW_MS,
         })
@@ -282,10 +304,67 @@ impl App {
             }
         }
         while let Ok((path, outcome)) = self.checked.try_recv() {
+            let outcome = self.improve(outcome);
             if let Some(shown) = self.shown.as_mut().filter(|shown| shown.item.path == path) {
                 shown.outcome = Some(outcome);
                 shown.layout = None;
             }
+        }
+        while let Ok(done) = self.finished.try_recv() {
+            self.finish(done);
+        }
+        if let Some(shown) = &mut self.shown {
+            let step = if self.waiting.contains(&shown.item.path) {
+                match self.desk.step(&shown.item.path) {
+                    Step::Waiting => Step::Reading,
+                    step => step,
+                }
+            } else {
+                Step::Waiting
+            };
+            if step != shown.step {
+                shown.step = step;
+                shown.layout = None;
+            }
+        }
+    }
+
+    fn improve(&self, outcome: Outcome) -> Outcome {
+        let better = outcome
+            .undecided()
+            .and_then(|report| self.answers.get(&report.sha256));
+        match better {
+            Some(report) => Outcome::Checked(Box::new(report.clone())),
+            None => outcome,
+        }
+    }
+
+    fn finish(&mut self, done: Finished) {
+        self.waiting.remove(&done.path);
+        self.problems.remove(&done.path);
+        let mut shown = self
+            .shown
+            .as_mut()
+            .filter(|shown| shown.item.path == done.path);
+        if let Some(shown) = &mut shown {
+            shown.layout = None;
+        }
+        match done.result {
+            Ok(report) => {
+                if let Some(shown) = shown {
+                    shown.outcome = Some(Outcome::Checked(Box::new(report.clone())));
+                } else if report.verdict == Verdict::Unsafe {
+                    danger::warn(&done.path, &report);
+                }
+                self.answers.insert(done.sha256, report);
+            }
+            Err(Some(problem)) => {
+                if let Some(shown) = shown {
+                    shown.more = true;
+                }
+                self.problems.insert(done.path, problem);
+            }
+            Err(None) => {}
         }
     }
 
@@ -303,6 +382,7 @@ impl App {
             item,
             outcome: None,
             more: false,
+            step: Step::Waiting,
             start_x,
             area: None,
             layout: None,
@@ -371,7 +451,14 @@ impl App {
         if shown.layout.is_some() || waiting {
             return;
         }
-        let content = Content::new(shown.outcome.as_ref(), shown.more);
+        let content = match (Content::at(shown.step), &shown.outcome) {
+            (Some(content), _) => content,
+            (None, None) => Content::busy("Checking it now…".into(), vec![]),
+            (None, Some(outcome)) => {
+                let problem = self.problems.get(&shown.item.path).map(String::as_str);
+                Content::new(outcome, problem, shown.more)
+            }
+        };
         let Ok(layout) = self.painter.layout(&content) else {
             return self.hide();
         };
@@ -410,7 +497,7 @@ impl App {
 
     fn hide(&mut self) {
         if self.shown.take().is_some_and(|shown| shown.area.is_some()) {
-            self.pointed = false;
+            self.pointed = None;
             self.painter.forget_window();
             unsafe {
                 let _ = ShowWindow(self.window, SW_HIDE);
@@ -434,18 +521,29 @@ impl App {
     }
 
     fn click(&mut self) {
-        if let Some(shown) = self.shown.as_mut().filter(|_| self.pointed) {
-            shown.more = !shown.more;
-            shown.layout = None;
-            self.reveal();
+        let (Some(shown), Some(action)) = (&mut self.shown, self.pointed) else {
+            return;
+        };
+        match action {
+            Action::Why => shown.more = !shown.more,
+            Action::Stop => self.desk.stop(),
+            Action::Check => {
+                let quick = shown.outcome.as_ref().and_then(Outcome::undecided).cloned();
+                let path = shown.item.path.clone();
+                if let Some(quick) = quick
+                    && self.waiting.insert(path.clone())
+                {
+                    shown.step = Step::Reading;
+                    let _ = self.read.send((path, quick));
+                }
+            }
         }
+        shown.layout = None;
+        self.reveal();
     }
 
     fn point_at_button(&mut self, over_popup: bool) {
-        let pointed = over_popup
-            && self
-                .button()
-                .is_some_and(|button| button.contains(self.pointer.x, self.pointer.y));
+        let pointed = self.button_at_pointer().filter(|_| over_popup);
         if pointed != self.pointed {
             self.pointed = pointed;
             unsafe {
@@ -454,16 +552,16 @@ impl App {
         }
     }
 
-    fn button(&self) -> Option<Rect> {
+    fn button_at_pointer(&self) -> Option<Action> {
         let shown = self.shown.as_ref()?;
-        let (area, button) = (shown.area?, shown.layout.as_ref()?.button?);
-        let px = |value: f32| (value * shown.unit).round() as i32;
-        Some(Rect {
-            left: area.left + px(button.left),
-            top: area.top + px(button.top),
-            right: area.left + px(button.right),
-            bottom: area.top + px(button.bottom),
-        })
+        let area = shown.area?;
+        let x = (self.pointer.x - area.left) as f32 / shown.unit;
+        let y = (self.pointer.y - area.top) as f32 / shown.unit;
+        let buttons = &shown.layout.as_ref()?.buttons;
+        buttons
+            .iter()
+            .find(|(_, at)| (at.left..at.right).contains(&x) && (at.top..at.bottom).contains(&y))
+            .map(|(action, _)| *action)
     }
 
     fn area(&self) -> Option<Rect> {

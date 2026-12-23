@@ -25,10 +25,16 @@ pub enum Outcome {
 impl Outcome {
     pub fn verdict(&self) -> Verdict {
         match self {
-            Self::Checked(report) if report.verdict == Verdict::Unchecked => Verdict::Unsure,
             Self::Checked(report) => report.verdict,
             Self::InTheCloud => Verdict::Unchecked,
             Self::Unreadable => Verdict::Unsure,
+        }
+    }
+
+    pub fn undecided(&self) -> Option<&Report> {
+        match self {
+            Self::Checked(report) if report.verdict == Verdict::Unchecked => Some(report),
+            _ => None,
         }
     }
 

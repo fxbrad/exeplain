@@ -80,6 +80,10 @@ impl Theme {
         if light == Some(0) { DARK } else { LIGHT }
     }
 
+    pub fn tint(&self, verdict: Option<Verdict>) -> u32 {
+        verdict.map_or(self.link, |verdict| self.tone(verdict))
+    }
+
     pub fn tone(&self, verdict: Verdict) -> u32 {
         if *self != DARK && *self != LIGHT {
             return self.text;

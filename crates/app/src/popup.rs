@@ -1,4 +1,4 @@
-use exeplain_common::{Answer, FactKind, Verdict};
+use exeplain_common::{Answer, FactKind, Source, Verdict};
 use windows::{
     Win32::{
         Foundation::{HWND, RECT},
@@ -32,6 +32,7 @@ use windows_numerics::{Matrix3x2, Vector2};
 
 use crate::{
     checks::Outcome,
+    reading::Step,
     theme::{Theme, color},
 };
 
@@ -41,50 +42,85 @@ const PAD: f32 = 10.0;
 const ICON: f32 = 20.0;
 const GAP: f32 = 8.0;
 const BUTTON_PAD: f32 = 10.0;
+const ALWAYS_SHOWN: &[FactKind] = &[
+    FactKind::Network,
+    FactKind::Passwords,
+    FactKind::Startup,
+    FactKind::Publisher,
+];
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Action {
+    Check,
+    Why,
+    Stop,
+}
 
 pub struct Content {
     pub verdict: Verdict,
     pub headline: String,
     summary: String,
     facts: Vec<(String, String, bool)>,
+    buttons: Vec<(Action, &'static str)>,
     pub more: bool,
 }
 
 impl Content {
-    pub fn new(outcome: Option<&Outcome>, more: bool) -> Self {
-        let Some(outcome) = outcome else {
-            return Self {
-                verdict: Verdict::Unchecked,
-                headline: "Checking it now…".into(),
-                summary: String::new(),
-                facts: vec![],
-                more: false,
-            };
-        };
+    pub fn busy(headline: String, buttons: Vec<(Action, &'static str)>) -> Self {
+        Self {
+            verdict: Verdict::Unchecked,
+            headline,
+            summary: String::new(),
+            facts: vec![],
+            buttons,
+            more: false,
+        }
+    }
+
+    pub fn at(step: Step) -> Option<Self> {
+        match step {
+            Step::Waiting => None,
+            Step::Fetching(percent) => Some(Self::busy(
+                format!("Downloading the AI… {percent}%"),
+                vec![(Action::Stop, "Stop")],
+            )),
+            Step::Reading => Some(Self::busy("Reading it now…".into(), vec![])),
+        }
+    }
+
+    pub fn new(outcome: &Outcome, problem: Option<&str>, more: bool) -> Self {
         let verdict = outcome.verdict();
-        let mut summary = outcome.summary().to_string();
+        let mut summary = problem.unwrap_or(outcome.summary()).to_string();
         let mut facts = vec![];
         if let Outcome::Checked(report) = outcome {
             for part in &report.unread {
                 summary.push('\n');
                 summary.push_str(part);
             }
+            if report.source == Source::Reader {
+                summary.push_str("\nThe AI on this PC wrote this, and it can be wrong.");
+            }
             for fact in &report.facts {
+                if fact.answer == Answer::Unknown && !ALWAYS_SHOWN.contains(&fact.kind) {
+                    continue;
+                }
                 let strong = fact.kind != FactKind::Publisher && fact.answer == Answer::Yes;
                 facts.push((fact.kind.label().to_string(), fact.text(), strong));
             }
         }
+        let mut buttons = vec![];
+        if outcome.undecided().is_some() {
+            buttons.push((Action::Check, "Check it"));
+        }
+        buttons.push((Action::Why, if more { "Less" } else { "Why?" }));
         Self {
             verdict,
             headline: verdict.headline().into(),
             summary,
             facts,
+            buttons,
             more,
         }
-    }
-
-    fn button(&self) -> Option<&'static str> {
-        (!self.summary.is_empty()).then_some(if self.more { "Less" } else { "Why?" })
     }
 }
 
@@ -106,7 +142,7 @@ struct Piece {
 pub struct Layout {
     pub width: f32,
     pub height: f32,
-    pub button: Option<D2D_RECT_F>,
+    pub buttons: Vec<(Action, D2D_RECT_F)>,
     verdict: Verdict,
     more: bool,
     pieces: Vec<Piece>,
@@ -173,27 +209,39 @@ impl Painter {
         });
         let mut width = text_x + headline_size.width + PAD + 2.0;
         let mut height = HEAD;
-        let mut button = None;
-        if let Some(label) = content.button() {
-            let (text, size) = self.text(label, false, 13.0, f32::MAX)?;
-            let button_width = size.width + BUTTON_PAD * 2.0;
-            width = text_x + headline_size.width + GAP + button_width + 4.0;
+        let mut labels = vec![];
+        for (action, label) in &content.buttons {
+            let (text, size) = self.text(label, *action == Action::Check, 13.0, f32::MAX)?;
+            labels.push((*action, text, size));
+        }
+        if !labels.is_empty() {
+            let room: f32 = labels
+                .iter()
+                .map(|(_, _, size)| size.width + BUTTON_PAD * 2.0)
+                .sum();
+            width = text_x + headline_size.width + GAP + room + 4.0;
             if content.more {
                 width = width.max(WIDE);
             }
-            let left = width - 4.0 - button_width;
+        }
+        let mut buttons = vec![];
+        let mut right = width - 4.0;
+        for (action, text, size) in labels.into_iter().rev() {
+            let left = right - size.width - BUTTON_PAD * 2.0;
             pieces.push(Piece {
                 text,
                 x: left + BUTTON_PAD,
                 y: (HEAD - size.height) / 2.0,
                 ink: Ink::Link,
             });
-            button = Some(D2D_RECT_F {
+            let area = D2D_RECT_F {
                 left,
                 top: 3.0,
-                right: width - 4.0,
+                right,
                 bottom: HEAD - 3.0,
-            });
+            };
+            buttons.push((action, area));
+            right = left;
         }
         if content.more {
             let inner = width - PAD * 2.0;
@@ -236,7 +284,7 @@ impl Painter {
         Ok(Layout {
             width: width.ceil(),
             height: height.ceil(),
-            button,
+            buttons,
             verdict: content.verdict,
             more: content.more,
             pieces,
@@ -254,7 +302,7 @@ impl Painter {
         unit: f32,
         layout: &Layout,
         theme: &Theme,
-        pointed: bool,
+        pointed: Option<Action>,
     ) -> Result<()> {
         let target = match &self.target {
             Some(target) => target.clone(),
@@ -290,7 +338,7 @@ impl Painter {
         target: &ID2D1HwndRenderTarget,
         layout: &Layout,
         theme: &Theme,
-        pointed: bool,
+        pointed: Option<Action>,
     ) -> Result<()> {
         let brush = |rgb: u32| -> Result<ID2D1SolidColorBrush> {
             unsafe { target.CreateSolidColorBrush(&color(rgb), None) }
@@ -302,16 +350,27 @@ impl Painter {
         unsafe {
             target.BeginDraw();
             target.Clear(Some(&color(theme.back)));
-            if let Some(area) = layout.button.filter(|_| pointed) {
+            if let Some((_, area)) = layout
+                .buttons
+                .iter()
+                .find(|(action, _)| Some(*action) == pointed)
+            {
                 let shape = D2D1_ROUNDED_RECT {
-                    rect: area,
+                    rect: *area,
                     radiusX: 5.0,
                     radiusY: 5.0,
                 };
                 target.FillRoundedRectangle(&shape, &brush(theme.pressed)?);
             }
             let corner = (PAD, (HEAD - ICON) / 2.0);
-            self.mark(target, layout.verdict, theme, corner, ICON, (0.0, 0.0))?;
+            self.mark(
+                target,
+                Some(layout.verdict),
+                theme,
+                corner,
+                ICON,
+                (0.0, 0.0),
+            )?;
             if layout.more {
                 let line = brush(theme.line)?;
                 target.DrawLine(
@@ -362,7 +421,7 @@ impl Painter {
     pub fn mark(
         &self,
         target: &ID2D1RenderTarget,
-        verdict: Verdict,
+        verdict: Option<Verdict>,
         theme: &Theme,
         corner: (f32, f32),
         size: f32,
@@ -370,7 +429,7 @@ impl Painter {
     ) -> Result<()> {
         let scale = size / 24.0;
         unsafe {
-            let tone = target.CreateSolidColorBrush(&color(theme.tone(verdict)), None)?;
+            let tone = target.CreateSolidColorBrush(&color(theme.tint(verdict)), None)?;
             let mark = target.CreateSolidColorBrush(&color(theme.mark), None)?;
             target.SetTransform(&Matrix3x2 {
                 m11: scale,
@@ -424,7 +483,10 @@ pub fn point((x, y): (f32, f32)) -> Vector2 {
 
 type Line = ((f32, f32), (f32, f32));
 
-fn mark_lines(verdict: Verdict) -> &'static [Line] {
+fn mark_lines(verdict: Option<Verdict>) -> &'static [Line] {
+    let Some(verdict) = verdict else {
+        return &[((8.0, 10.0), (17.0, 10.0)), ((8.0, 14.0), (13.5, 14.0))];
+    };
     match verdict {
         Verdict::Safe => &[((8.5, 11.0), (11.2, 13.7)), ((11.2, 13.7), (16.2, 8.3))],
         Verdict::Unsafe => &[((9.0, 7.8), (15.5, 14.3)), ((15.5, 7.8), (9.0, 14.3))],

@@ -12,6 +12,7 @@ exeplain-common.workspace = true
 exeplain-engine.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+exeplain-reader = { workspace = true, features = ["local"] }
 windows = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Graphics_Direct2D",
