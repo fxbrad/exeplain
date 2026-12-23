@@ -9,7 +9,7 @@ use windows::{
         Foundation::{HWND, POINT},
         System::{
             Com::{
-                CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance,
+                CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance,
                 CoInitializeEx, CoTaskMemFree, IServiceProvider,
             },
             Variant::VARIANT,
@@ -57,7 +57,7 @@ pub fn window_at(point: POINT) -> Option<HWND> {
 
 pub fn listen(questions: Receiver<Question>, answers: Sender<(u64, Option<Item>)>) {
     thread::spawn(move || {
-        if unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_err() {
+        if unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_err() {
             return;
         }
         let Ok(finder) = Finder::new() else { return };

@@ -17,13 +17,7 @@ use windows::{
             ReleaseDC, SRCCOPY, SelectObject,
         },
         System::Com::{
-            CLSCTX_ALL, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance,
-            CoInitializeEx, IServiceProvider,
-        },
-        System::Variant::VARIANT,
-        UI::Shell::{
-            IFolderView2, IShellBrowser, IShellWindows, IWebBrowserApp, SID_STopLevelBrowser,
-            ShellWindows,
+            CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
         },
         UI::{
             Accessibility::{
@@ -36,14 +30,14 @@ use windows::{
                 SendInput,
             },
             WindowsAndMessaging::{
-                FindWindowExW, FindWindowW, GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos,
+                FindWindowW, GA_ROOT, GetAncestor, GetClassNameW, GetCursorPos,
                 GetForegroundWindow, GetSystemMetrics, GetWindowRect, GetWindowTextW,
                 IsWindowVisible, PostMessageW, SM_CXSCREEN, SM_CYSCREEN, SetCursorPos,
                 SetForegroundWindow, WM_CLOSE, WindowFromPoint,
             },
         },
     },
-    core::{Interface, w},
+    core::w,
 };
 
 struct Stage {
@@ -110,33 +104,6 @@ fn describe() {
             );
         }
         println!("pointer: {pointer:?}, popup: {:?}", popup());
-        let windows: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).unwrap();
-        println!("front windows: {:?}", windows.Count());
-        for index in 0..windows.Count().unwrap_or(0) {
-            let Ok(entry) = windows.Item(&VARIANT::from(index)) else {
-                continue;
-            };
-            let app: IWebBrowserApp = entry.cast().unwrap();
-            let tab = FindWindowExW(
-                Some(GetForegroundWindow()),
-                None,
-                w!("ShellTabWindowClass"),
-                None,
-            );
-            println!("front window {index}: {:?}, tab {tab:?}", app.HWND());
-            for service in [SID_STopLevelBrowser, IShellBrowser::IID] {
-                let browser = app
-                    .cast::<IServiceProvider>()
-                    .and_then(|provider| provider.QueryService::<IShellBrowser>(&service));
-                let window = browser.as_ref().map(|browser| browser.GetWindow());
-                let view = browser.as_ref().map(|browser| {
-                    browser
-                        .QueryActiveShellView()
-                        .and_then(|view| view.cast::<IFolderView2>())
-                });
-                println!("front browser: {window:?}, view {view:?}");
-            }
-        }
     }
 }
 
