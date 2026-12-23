@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - run: Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize AppsUseLightTheme 0
       - run: cargo test -p exeplain --test hover --locked -- --ignored --nocapture
         env:
           EXEPLAIN_PICTURES: ${{ github.workspace }}\pictures
@@ -33,7 +34,7 @@ jobs:
           Add-Type -AssemblyName System.Drawing
           foreach ($file in Get-ChildItem pictures -Filter *.bmp) {
             $whole = [Drawing.Bitmap]::new($file.FullName)
-            $part = $whole.Clone([Drawing.Rectangle]::new(290, 190, 640, 300), 'Format24bppRgb')
+            $part = $whole.Clone([Drawing.Rectangle]::new(200, 190, 740, 400), 'Format24bppRgb')
             $memory = [IO.MemoryStream]::new()
             $part.Save($memory, [Drawing.Imaging.ImageFormat]::Png)
             Write-Output "picture $($file.BaseName) $([Convert]::ToBase64String($memory.ToArray()))"

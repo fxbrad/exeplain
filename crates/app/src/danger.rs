@@ -41,10 +41,7 @@ pub fn warn(path: &Path, report: &Report) {
             .into_owned();
         let choice = ask(
             &format!("{name} isn’t safe"),
-            &format!(
-                "{} It has not been opened by Exeplain, and nothing has been deleted.",
-                report.summary
-            ),
+            &format!("{} Nothing has been deleted.", report.summary),
             &[(DELETE, w!("Delete it")), (KEEP, w!("Keep it"))],
         );
         match choice {
